@@ -107,17 +107,30 @@ export function Art({ song, size, radius = 12 }) {
 }
 
 // ---------- List view row ----------
-export const SongRow = React.memo(function SongRow({ song, index, active, onPress, onLongPress, fav, onFav }) {
+export const SongRow = React.memo(function SongRow({ song, index, active, onPress, onLongPress, fav, onFav, picked }) {
   const { t, s } = useTheme();
+  const artRef = useRef(null);
+  const longPress = () => {
+    const el = artRef.current;
+    if (el && el.measureInWindow) el.measureInWindow((x, y, w, h) => onLongPress(index, { x, y, w, h }));
+    else onLongPress(index);
+  };
   const sub = (song.artist || 'Unknown artist') + (song.album ? '  •  ' + song.album : '');
   return (
     <TouchableOpacity
       activeOpacity={0.7}
       style={s.row}
       onPress={() => onPress(index)}
-      onLongPress={onLongPress ? () => onLongPress(index) : undefined}
+      onLongPress={onLongPress ? longPress : undefined}
     >
-      <Art song={song} size={54} radius={12} />
+      {picked !== undefined ? (
+        <View style={{ width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: t.muted, backgroundColor: picked ? t.accent : 'transparent', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+          {picked ? <Ionicons name="checkmark" size={15} color={t.onAccent} /> : null}
+        </View>
+      ) : null}
+      <View ref={artRef} collapsable={false}>
+        <Art song={song} size={54} radius={12} />
+      </View>
       <View style={s.rowText}>
         <Text style={[s.rowTitle, active && { color: t.accent }]} numberOfLines={1}>
           {song.title}
@@ -158,15 +171,22 @@ export const SongRow = React.memo(function SongRow({ song, index, active, onPres
 });
 
 // ---------- Grid view tile (big cover, name at the very bottom, one line) ----------
-export const SongTile = React.memo(function SongTile({ song, index, active, onPress, onLongPress, size }) {
+export const SongTile = React.memo(function SongTile({ song, index, active, onPress, onLongPress, size, picked }) {
   const { t, s } = useTheme();
+  const boxRef = useRef(null);
+  const longPress = () => {
+    const el = boxRef.current;
+    if (el && el.measureInWindow) el.measureInWindow((x, y, w, h) => onLongPress(index, { x, y, w, h }));
+    else onLongPress(index);
+  };
   return (
     <TouchableOpacity
       activeOpacity={0.8}
       onPress={() => onPress(index)}
-      onLongPress={onLongPress ? () => onLongPress(index) : undefined}
+      onLongPress={onLongPress ? longPress : undefined}
       style={[s.tile, { width: size, height: size }]}
     >
+      <View ref={boxRef} collapsable={false} pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />
       <Art song={song} size={size} radius={0} />
       <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.82)']} style={s.tileScrim}>
         <Text style={s.tileTitle} numberOfLines={1}>
@@ -194,7 +214,14 @@ export const SongTile = React.memo(function SongTile({ song, index, active, onPr
           <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800', marginLeft: 3 }}>{song.versions.length}</Text>
         </View>
       ) : null}
-      {active ? <View pointerEvents="none" style={[s.tileActive, { borderColor: t.accent }]} /> : null}
+      {picked !== undefined ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: picked ? 'rgba(0,0,0,0.38)' : 'transparent' }}>
+          <View style={{ position: 'absolute', top: 6, left: 6, width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: picked ? t.accent : 'rgba(0,0,0,0.25)', alignItems: 'center', justifyContent: 'center' }}>
+            {picked ? <Ionicons name="checkmark" size={15} color={t.onAccent} /> : null}
+          </View>
+        </View>
+      ) : null}
+      {/* tileCheck */}      {active ? <View pointerEvents="none" style={[s.tileActive, { borderColor: t.accent }]} /> : null}
     </TouchableOpacity>
   );
 });
