@@ -8,6 +8,17 @@ const Native = NativeModules ? NativeModules.SongTools : null;
 // A real blur needs the native helper and Android 12 or newer
 export const BLUR_AVAILABLE = !!Native && typeof Native.blurTo === 'function' && Platform.OS === 'android' && Number(Platform.Version) >= 31;
 
+let FSL = null;
+try {
+  FSL = require('expo-file-system/legacy');
+} catch (e) {
+  try {
+    FSL = require('expo-file-system');
+  } catch (e2) {
+    FSL = null;
+  }
+}
+
 let MediaLibrary = null;
 try {
   MediaLibrary = require('expo-media-library/legacy');
@@ -61,5 +72,52 @@ export async function deleteSongFile(song) {
     return res !== false;
   } catch (e) {
     return false;
+  }
+}
+
+// A picture / file inside the app, turned into an address other apps are allowed to read
+export async function toContentUri(fileUrl) {
+  const u = String(fileUrl);
+  if (u.indexOf('content://') === 0) return u;
+  const withScheme = u.indexOf('://') >= 0 ? u : 'file://' + u;
+  if (FSL && typeof FSL.getContentUriAsync === 'function') return FSL.getContentUriAsync(withScheme);
+  throw new Error('This build cannot hand files to other apps.');
+}
+
+// The size of a file in bytes (0 when unknown)
+export async function fileSizeOf(fileUrl) {
+  try {
+    if (!FSL || !fileUrl) return 0;
+    const info = await FSL.getInfoAsync(String(fileUrl));
+    return info && info.exists && info.size ? info.size : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+// Shares the real audio file together with one or more pictures (already turned into content addresses).
+//  opts.pkg   = the app to send to straight away ('' = the phone's own share list, 'sms' = the default messages app)
+//  opts.audio = false sends only the pictures (for apps like Instagram Stories that cannot take a song)
+// Returns { ok: true } or { ok: false, notInstalled: true } or { ok: false }.
+export async function shareFiles(song, uris, opts) {
+  const o = opts || {};
+  const assetId = o.audio === false ? '' : assetIdOf(song) || '';
+  const title = (song && song.title) || 'Song';
+  if (Native && typeof Native.shareFiles === 'function') {
+    try {
+      await Native.shareFiles(assetId, uris || [], title, o.pkg || '');
+      return { ok: true };
+    } catch (e) {
+      if (e && e.code === 'E_NOT_FOUND') return { ok: false, notInstalled: true };
+      return { ok: false };
+    }
+  }
+  // older build without the helper: plain text
+  try {
+    const who = song && song.artist ? ' - ' + song.artist : '';
+    await Share.share({ message: title + who });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false };
   }
 }
