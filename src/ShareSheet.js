@@ -1,11 +1,11 @@
-// The share screen that opens from the long-press menu. It looks like the Spotify one:
+// The share screen that opens from the long-press menu (Share). It is built to look like the Spotify one:
 // a dark sheet with swipeable cards (Song card, Lyrics card, Cover), a switch under them,
 // and a row of apps at the bottom. The difference: the REAL audio file goes along, not a link.
 //  - Song card   : a picture of the song card + the audio file
 //  - Lyrics card : a picture of the lyrics card you chose + the audio file
 //  - Cover       : the original cover picture, exactly as it is stored (full size, never shrunk) + the audio file
 // (Instagram Stories cannot take a song, so there only the picture goes.)
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -29,7 +29,7 @@ import { fetchLyrics, loadArt } from './library';
 import { getCoverColors } from './coverColors';
 import { getEditCover } from './edits';
 import { extractEmbeddedArt, extractMkaCover } from './embeddedArt';
-import { shareFiles, toContentUri, fileSizeOf } from './songTools';
+import { shareFiles, toContentUri, fileSizeOf, copyForShare, clearShareCache } from './songTools';
 
 // Turns a card into a picture file (needs the react-native-view-shot library in the build)
 let captureRef = null;
@@ -41,8 +41,9 @@ try {
 
 const SHEET = '#1F1F1F';
 const TRACK = '#3A3A3A';
-const GAP = 14;
+const GAP = 16; // space between two cards
 const MAX_LINES = 8;
+const CARD_RADIUS = 20;
 
 const SWATCH_CUSTOM = ['#7C3AED', '#DC2626', '#059669', '#2563EB', '#D97706', '#DB2777'];
 
@@ -98,13 +99,13 @@ function shade(hex, k) {
 }
 
 function Brand({ w }) {
-  const d = w * 0.06;
+  const d = w * 0.075;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
       <View style={{ width: d, height: d, borderRadius: d / 2, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
         <Ionicons name="musical-notes" size={d * 0.62} color="#111111" />
       </View>
-      <Text style={{ color: '#FFFFFF', fontSize: w * 0.052, fontWeight: '800', marginLeft: w * 0.02 }}>Music Plus</Text>
+      <Text style={{ color: '#FFFFFF', fontSize: w * 0.05, fontWeight: '800', marginLeft: w * 0.02 }}>Music Plus</Text>
     </View>
   );
 }
@@ -121,20 +122,21 @@ function Bg({ bg, style, children }) {
 }
 
 // ---------- the three cards ----------
+// Song card: tall (9:16). A darker panel in the middle holds the cover, the title and the artist.
 function SongCard({ song, w, h, bg }) {
-  const pad = w * 0.045;
+  const pad = w * 0.04;
   const inner = w * 0.885;
   return (
-    <Bg bg={bg} style={{ width: w, height: h, borderRadius: 26, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-      <View style={{ width: inner, backgroundColor: 'rgba(0,0,0,0.42)', borderRadius: 18, padding: pad }}>
-        <Art song={song} size={inner - pad * 2} radius={12} />
-        <Text style={{ color: '#FFFFFF', fontSize: w * 0.07, fontWeight: '800', marginTop: pad }} numberOfLines={2}>
+    <Bg bg={bg} style={{ width: w, height: h, borderRadius: CARD_RADIUS, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+      <View style={{ width: inner, backgroundColor: 'rgba(0,0,0,0.42)', borderRadius: 12, padding: pad }}>
+        <Art song={song} size={inner - pad * 2} radius={8} />
+        <Text style={{ color: '#FFFFFF', fontSize: w * 0.066, fontWeight: '800', marginTop: pad * 1.1 }} numberOfLines={2}>
           {song.title}
         </Text>
-        <Text style={{ color: 'rgba(255,255,255,0.82)', fontSize: w * 0.06, marginTop: 2 }} numberOfLines={2}>
+        <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: w * 0.056, marginTop: 1 }} numberOfLines={2}>
           {song.artist || 'Unknown artist'}
         </Text>
-        <View style={{ marginTop: pad * 1.2 }}>
+        <View style={{ marginTop: pad * 1.1 }}>
           <Brand w={w} />
         </View>
       </View>
@@ -142,18 +144,19 @@ function SongCard({ song, w, h, bg }) {
   );
 }
 
+// Lyrics card: square. Small cover + title on top, the picked lines big and bold, the app name at the bottom.
 function LyricsCard({ song, w, bg, text }) {
-  const pad = w * 0.07;
+  const pad = w * 0.05;
   const n = text.length;
-  const fs = w * (n < 50 ? 0.105 : n < 90 ? 0.088 : n < 140 ? 0.072 : n < 200 ? 0.06 : 0.05);
+  const fs = w * (n < 40 ? 0.12 : n < 70 ? 0.105 : n < 100 ? 0.088 : n < 140 ? 0.074 : n < 200 ? 0.062 : 0.052);
   return (
-    <Bg bg={bg} style={{ width: w, height: w, borderRadius: 26, overflow: 'hidden' }}>
+    <Bg bg={bg} style={{ width: w, height: w, borderRadius: CARD_RADIUS, overflow: 'hidden' }}>
       <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.22)' }]} />
       <View style={{ flex: 1, padding: pad }}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Art song={song} size={w * 0.1} radius={8} />
+          <Art song={song} size={w * 0.097} radius={6} />
           <View style={{ flex: 1, marginLeft: w * 0.03 }}>
-            <Text style={{ color: '#FFFFFF', fontSize: w * 0.046, fontWeight: '800' }} numberOfLines={1}>
+            <Text style={{ color: '#FFFFFF', fontSize: w * 0.044, fontWeight: '800' }} numberOfLines={1}>
               {song.title}
             </Text>
             <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: w * 0.04 }} numberOfLines={1}>
@@ -174,9 +177,10 @@ function LyricsCard({ song, w, bg, text }) {
   );
 }
 
+// Cover card: square. Shows the album cover; the real file that goes out is the original one, never shrunk.
 function CoverCard({ song, w, bg, uri, size }) {
   return (
-    <Bg bg={bg} style={{ width: w, height: w, borderRadius: 26, overflow: 'hidden' }}>
+    <Bg bg={bg} style={{ width: w, height: w, borderRadius: CARD_RADIUS, overflow: 'hidden' }}>
       {uri ? (
         <Art song={song} size={w} radius={0} />
       ) : (
@@ -270,28 +274,28 @@ export default function ShareSheet({ song, onClose }) {
   const [msg, setMsg] = useState('');
 
   const slide = useRef(new Animated.Value(H)).current;
-  const scrollX = useRef(new Animated.Value(0)).current;
   const scrollRef = useRef(null);
   const songRef = useRef(null);
   const lyrRef = useRef(null);
   const closing = useRef(false);
   const msgTimer = useRef(null);
+  const pageRef = useRef(0);
+  const lockRef = useRef(null); // the card a tap on the switch is scrolling to (so the switch does not flicker on the way)
 
-  // ----- sizes of the cards (the Song card is tall, the other two are square, like Spotify) -----
-  const carouselH = Math.min(368, Math.round(H * 0.4));
+  // ----- sizes of the cards: the Song card is tall (9:16), the other two are square, all sitting on the same bottom line like Spotify -----
+  const carouselH = Math.max(240, Math.min(374, Math.round(H - insets.top - insets.bottom - 280)));
   const songH = carouselH;
   const songW = Math.round(songH * 0.5625);
-  const sqW = Math.min(Math.round(W * 0.84), carouselH);
+  const sqW = Math.min(Math.round(W - 66), Math.round(carouselH * 0.894));
   const widths = [songW, sqW, sqW];
   const padL = (W - songW) / 2;
   const padR = (W - sqW) / 2;
-  const offsets = useMemo(() => {
-    const xs = [padL, padL + songW + GAP, padL + songW + GAP + sqW + GAP];
-    return xs.map((x, i) => x + widths[i] / 2 - W / 2);
-  }, [W, songW, sqW]);
+  const xs = [padL, padL + songW + GAP, padL + songW + GAP + sqW + GAP];
+  const offsets = xs.map((x, i) => Math.round(x + widths[i] / 2 - W / 2));
 
   // ----- open / close -----
   useEffect(() => {
+    clearShareCache(); // pictures from an earlier share are no longer needed
     Animated.timing(slide, { toValue: 0, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
     return () => {
       if (msgTimer.current) clearTimeout(msgTimer.current);
@@ -369,17 +373,27 @@ export default function ShareSheet({ song, onClose }) {
       ? { color: '#000000' }
       : { color: SWATCH_CUSTOM[custom] };
 
-  const lyricText = useMemo(() => (lines ? chosen.map((i) => lines[i]).filter(Boolean).join('\n') : ''), [lines, chosen]);
+  const lyricText = lines ? chosen.map((i) => lines[i]).filter(Boolean).join('\n') : '';
 
   function goTo(i) {
+    lockRef.current = i;
+    pageRef.current = i;
     setPage(i);
-    if (scrollRef.current) scrollRef.current.scrollTo({ x: offsets[i], animated: true });
+    if (scrollRef.current) scrollRef.current.scrollTo({ x: offsets[i], y: 0, animated: true });
   }
 
-  function onScrollEnd(x) {
+  // follows your finger: the switch under the cards always shows the card that is in the middle
+  function onScroll(x) {
+    if (lockRef.current !== null) {
+      if (Math.abs(x - offsets[lockRef.current]) < 3) lockRef.current = null;
+      return;
+    }
     let best = 0;
     for (let i = 1; i < offsets.length; i++) if (Math.abs(x - offsets[i]) < Math.abs(x - offsets[best])) best = i;
-    setPage(best);
+    if (best !== pageRef.current) {
+      pageRef.current = best;
+      setPage(best);
+    }
   }
 
   // ----- sending -----
@@ -411,9 +425,15 @@ export default function ShareSheet({ song, onClose }) {
     }
     setBusy(target.key);
     try {
+      const name = song.title || 'Song';
       let file = null;
-      if (page === 2) file = cover.uri;
-      else file = await capture(page);
+      if (page === 2) {
+        // the original cover, copied byte for byte under a readable name (nothing is resized or compressed)
+        file = await copyForShare(cover.uri, name + ' - album cover');
+      } else {
+        const shot = await capture(page);
+        file = shot ? await copyForShare(shot, name + (page === 0 ? ' - song card' : ' - lyrics card')) : null;
+      }
       if (!file && target.imageOnly) {
         say('Could not make the picture');
         return;
@@ -437,16 +457,7 @@ export default function ShareSheet({ song, onClose }) {
 
   // ----- pieces of the screen -----
   const tabs = ['Song', 'Lyrics', 'Cover'];
-  const cardScale = (i) => {
-    const d = Math.abs(offsets[1] - offsets[0]);
-    return scrollX.interpolate({ inputRange: [offsets[i] - d, offsets[i], offsets[i] + d], outputRange: [0.86, 1, 0.86], extrapolate: 'clamp' });
-  };
-  // (a plain function, not a component, so the cards are never rebuilt while you swipe)
-  const wrap = (i, child, last) => (
-    <Animated.View key={i} style={{ marginRight: last ? 0 : GAP, transform: [{ scale: cardScale(i) }] }}>
-      {child}
-    </Animated.View>
-  );
+  const circle = { width: 57, height: 57, borderRadius: 28.5, alignItems: 'center', justifyContent: 'center' };
 
   return (
     <Modal visible transparent animationType="none" onRequestClose={close} statusBarTranslucent navigationBarTranslucent>
@@ -460,20 +471,20 @@ export default function ShareSheet({ song, onClose }) {
         <Animated.View
           style={{
             backgroundColor: SHEET,
-            borderTopLeftRadius: 28,
-            borderTopRightRadius: 28,
+            borderTopLeftRadius: 24,
+            borderTopRightRadius: 24,
             paddingBottom: insets.bottom + 14,
             transform: [{ translateY: slide }],
           }}
         >
           {/* the handle (drag it down to close) */}
-          <View {...pan.panHandlers} style={{ alignItems: 'center', paddingTop: 12, paddingBottom: 14 }}>
-            <View style={{ width: 38, height: 5, borderRadius: 3, backgroundColor: '#5A5A5A' }} />
+          <View {...pan.panHandlers} style={{ alignItems: 'center', paddingTop: 10, paddingBottom: 11 }}>
+            <View style={{ width: 37, height: 4, borderRadius: 2, backgroundColor: '#5A5A5A' }} />
           </View>
 
-          {/* the cards */}
-          <View style={{ height: carouselH + 8 }}>
-            <Animated.ScrollView
+          {/* the cards: all sit on the same bottom line, the next one peeks in from the side */}
+          <View style={{ height: carouselH }}>
+            <ScrollView
               ref={scrollRef}
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -482,30 +493,29 @@ export default function ShareSheet({ song, onClose }) {
               decelerationRate="fast"
               disableIntervalMomentum
               scrollEventThrottle={16}
-              onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
-                useNativeDriver: true,
-                listener: (e) => onScrollEnd(e.nativeEvent.contentOffset.x),
-              })}
-              contentContainerStyle={{ paddingLeft: padL, paddingRight: padR, alignItems: 'center' }}
+              onScroll={(e) => onScroll(e.nativeEvent.contentOffset.x)}
+              onScrollBeginDrag={() => {
+                lockRef.current = null;
+              }}
+              onMomentumScrollEnd={() => {
+                lockRef.current = null;
+              }}
+              contentContainerStyle={{ paddingLeft: padL, paddingRight: padR, alignItems: 'flex-end' }}
             >
-              {wrap(
-                0,
-                <View ref={songRef} collapsable={false}>
-                  <SongCard song={song} w={songW} h={songH} bg={bg} />
-                </View>
-              )}
-              {wrap(
-                1,
-                <View ref={lyrRef} collapsable={false}>
-                  <LyricsCard song={song} w={sqW} bg={bg} text={lines === null ? '' : lyricText} />
-                </View>
-              )}
-              {wrap(2, <CoverCard song={song} w={sqW} bg={bg} uri={cover.uri} size={cover.size} />, true)}
-            </Animated.ScrollView>
+              <View ref={songRef} collapsable={false} style={{ marginRight: GAP }}>
+                <SongCard song={song} w={songW} h={songH} bg={bg} />
+              </View>
+              <View ref={lyrRef} collapsable={false} style={{ marginRight: GAP }}>
+                <LyricsCard song={song} w={sqW} bg={bg} text={lines === null ? '' : lyricText} />
+              </View>
+              <View>
+                <CoverCard song={song} w={sqW} bg={bg} uri={cover.uri} size={cover.size} />
+              </View>
+            </ScrollView>
           </View>
 
           {/* Song | Lyrics | Cover */}
-          <View style={{ marginHorizontal: 48, marginTop: 14, height: 46, borderRadius: 23, backgroundColor: TRACK, flexDirection: 'row', padding: 3 }}>
+          <View style={{ marginHorizontal: 44, marginTop: 17, height: 34, borderRadius: 17, backgroundColor: TRACK, flexDirection: 'row', padding: 2 }}>
             {tabs.map((label, i) => {
               const on = page === i;
               return (
@@ -513,21 +523,21 @@ export default function ShareSheet({ song, onClose }) {
                   key={label}
                   activeOpacity={0.8}
                   onPress={() => goTo(i)}
-                  style={{ flex: 1, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? '#FFFFFF' : 'transparent' }}
+                  style={{ flex: 1, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? '#FFFFFF' : 'transparent' }}
                 >
-                  <Text style={{ color: on ? '#111111' : 'rgba(255,255,255,0.85)', fontSize: 15, fontWeight: '700' }}>{label}</Text>
+                  <Text style={{ color: on ? '#111111' : 'rgba(255,255,255,0.85)', fontSize: 14, fontWeight: '700' }}>{label}</Text>
                 </TouchableOpacity>
               );
             })}
           </View>
 
           {/* under the switch: colors / edit lyrics / cover info */}
-          <View style={{ height: 76, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ height: 71, paddingTop: 16, alignItems: 'center' }}>
             {page === 0 ? (
               <View style={{ flexDirection: 'row' }}>
                 {[0, 1, 2, 3].map((i) => {
                   const on = swatch === i;
-                  const ring = { width: 40, height: 40, borderRadius: 20, marginHorizontal: 9, borderWidth: on ? 3 : 2, borderColor: on ? '#FFFFFF' : '#555555', overflow: 'hidden' };
+                  const ring = { width: 34, height: 34, borderRadius: 17, marginHorizontal: 9.5, borderWidth: on ? 3 : 2, borderColor: on ? '#FFFFFF' : '#555555', overflow: 'hidden' };
                   const press = () => {
                     if (i === 3) {
                       if (swatch === 3) setCustom((c) => (c + 1) % SWATCH_CUSTOM.length);
@@ -544,7 +554,7 @@ export default function ShareSheet({ song, onClose }) {
                         <View style={{ flex: 1, backgroundColor: '#000000' }} />
                       ) : (
                         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: swatch === 3 ? SWATCH_CUSTOM[custom] : '#2A2A2A' }}>
-                          <Ionicons name="create-outline" size={20} color="#FFFFFF" />
+                          <Ionicons name="create-outline" size={18} color="#FFFFFF" />
                         </View>
                       )}
                     </TouchableOpacity>
@@ -554,29 +564,32 @@ export default function ShareSheet({ song, onClose }) {
             ) : null}
             {page === 1 ? (
               lines === null ? (
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color="#FFFFFF" style={{ marginTop: 6 }} />
               ) : lines.length > 0 ? (
                 <TouchableOpacity
                   activeOpacity={0.8}
                   onPress={() => setPicker(true)}
-                  style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: TRACK, height: 50, borderRadius: 25, paddingHorizontal: 26 }}
+                  style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: TRACK, height: 37, borderRadius: 18.5, paddingHorizontal: 22 }}
                 >
-                  <Ionicons name="pencil-outline" size={20} color="#FFFFFF" />
-                  <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '800', marginLeft: 10 }}>Edit lyrics</Text>
+                  <Ionicons name="pencil-outline" size={18} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginLeft: 9 }}>Edit lyrics</Text>
                 </TouchableOpacity>
               ) : (
-                <Text style={{ color: '#A0A0A0', fontSize: 14 }}>This song has no lyrics saved.</Text>
+                <Text style={{ color: '#A0A0A0', fontSize: 14, marginTop: 8 }}>This song has no lyrics saved.</Text>
               )
             ) : null}
             {page === 2 ? (
               cover.loading ? (
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color="#FFFFFF" style={{ marginTop: 6 }} />
+              ) : cover.uri ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: TRACK, height: 37, borderRadius: 18.5, paddingHorizontal: 20 }}>
+                  <Ionicons name="image-outline" size={18} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '800', marginLeft: 9 }}>
+                    {'Original cover' + (cover.size ? '  ·  ' + sizeText(cover.size) : '')}
+                  </Text>
+                </View>
               ) : (
-                <Text style={{ color: '#A0A0A0', fontSize: 14, textAlign: 'center', paddingHorizontal: 30 }}>
-                  {cover.uri
-                    ? 'The original cover picture is sent with the song' + (cover.size ? ' (' + sizeText(cover.size) + ')' : '') + ', exactly as it is stored.'
-                    : 'This song has no cover picture.'}
-                </Text>
+                <Text style={{ color: '#A0A0A0', fontSize: 14, marginTop: 8 }}>This song has no cover picture.</Text>
               )
             ) : null}
           </View>
@@ -585,9 +598,9 @@ export default function ShareSheet({ song, onClose }) {
 
           {/* apps */}
           <View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 16 }}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 9, paddingTop: 14 }}>
               {TARGETS.map((tg) => (
-                <TouchableOpacity key={tg.key} activeOpacity={0.8} onPress={() => send(tg)} style={{ width: 78, alignItems: 'center', opacity: busy && busy !== tg.key ? 0.45 : 1 }}>
+                <TouchableOpacity key={tg.key} activeOpacity={0.8} onPress={() => send(tg)} style={{ width: 80, alignItems: 'center', opacity: busy && busy !== tg.key ? 0.45 : 1 }}>
                   {tg.grad ? (
                     <LinearGradient colors={tg.grad} start={{ x: 0, y: 1 }} end={{ x: 1, y: 0 }} style={circle}>
                       {busy === tg.key ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name={tg.icon} size={30} color="#FFFFFF" />}
@@ -597,7 +610,7 @@ export default function ShareSheet({ song, onClose }) {
                       {busy === tg.key ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name={tg.icon} size={tg.key === 'more' ? 28 : 30} color="#FFFFFF" />}
                     </View>
                   )}
-                  <Text style={{ color: '#FFFFFF', fontSize: 13, marginTop: 8 }} numberOfLines={1}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 13, marginTop: 9 }} numberOfLines={1}>
                     {tg.label}
                   </Text>
                 </TouchableOpacity>
@@ -628,5 +641,3 @@ export default function ShareSheet({ song, onClose }) {
     </Modal>
   );
 }
-
-const circle = { width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center' };
