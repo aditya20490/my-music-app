@@ -29,6 +29,7 @@ import { useTheme } from './theme';
 import { Art } from './ui';
 import { gradientFor, formatTime } from './utils';
 import { blurTo, BLUR_AVAILABLE } from './songTools';
+import ShareSheet from './ShareSheet';
 
 let FS = null;
 try {
@@ -310,6 +311,8 @@ export function AddToPlaylistSheet({ visible, song, playlists, songsById, onClos
 // ---------- The long-press song menu (like the iOS touch-and-hold menu) ----------
 // rect = where the pressed tile sits on the screen. The rest of the screen blurs, the cover grows a little,
 // and Share / Delete / Add to playlist appear on its side.
+// Share: the menu fades away and the Spotify-style share screen (ShareSheet) opens. It lives inside this menu, so
+// the menu stays until the share screen is closed.
 const GROW = 1.07;
 const MIN_H = 138; // the grown cover and the options box are always the same height (never shorter than this)
 const PANEL_W = 190;
@@ -322,6 +325,7 @@ export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
   const open = useRef(new Animated.Value(0)).current; // 0 = closed, 1 = open
   const grow = useRef(new Animated.Value(0)).current; // the cover growing
   const closing = useRef(false);
+  const [sharing, setSharing] = useState(false); // true while the share screen is open
 
   const size = rect.w;
   const gap = 14;
@@ -379,6 +383,17 @@ export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
     });
   }
 
+  // Share: the menu animates away (like when it closes), then the share screen opens on the normal, un-blurred screen
+  function openShare() {
+    if (closing.current) return;
+    closing.current = true;
+    blurTo(0, 180);
+    Animated.parallel([
+      Animated.timing(open, { toValue: 0, duration: 170, easing: Easing.in(Easing.quad), useNativeDriver: true }),
+      Animated.timing(grow, { toValue: 0, duration: 170, easing: Easing.in(Easing.quad), useNativeDriver: true }),
+    ]).start(() => setSharing(true));
+  }
+
   const tint = BLUR_AVAILABLE ? (t.isDark ? 'rgba(0,0,0,0.30)' : 'rgba(255,255,255,0.35)') : t.isDark ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.78)';
   const panelBg = t.isDark ? 'rgba(38,38,40,0.97)' : 'rgba(250,250,252,0.98)';
   const line = t.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)';
@@ -404,73 +419,76 @@ export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
   );
 
   return (
-    <Modal visible transparent animationType="none" onRequestClose={() => close()} statusBarTranslucent navigationBarTranslucent>
-      <View style={{ flex: 1 }}>
-        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: tint, opacity: open }]}>
-          <Pressable style={{ flex: 1 }} onPress={() => close()} />
-        </Animated.View>
+    <>
+      <Modal visible={!sharing} transparent animationType="none" onRequestClose={() => close()} statusBarTranslucent navigationBarTranslucent>
+        <View style={{ flex: 1 }}>
+          <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: tint, opacity: open }]}>
+            <Pressable style={{ flex: 1 }} onPress={() => close()} />
+          </Animated.View>
 
-        {/* the pressed cover: it lifts and grows a tiny bit */}
-        <Animated.View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            left: rect.x,
-            top: rect.y,
-            width: size,
-            height: size,
-            borderRadius: 12,
-            overflow: 'hidden',
-            backgroundColor: t.card,
-            elevation: 18,
-            shadowColor: '#000',
-            shadowOpacity: 0.45,
-            shadowRadius: 18,
-            shadowOffset: { width: 0, height: 10 },
-            transform: [
-              { translateX: grow.interpolate({ inputRange: [0, 1], outputRange: [0, moveX] }) },
-              { translateY: grow.interpolate({ inputRange: [0, 1], outputRange: [0, moveY] }) },
-              { scale: grow.interpolate({ inputRange: [0, 1], outputRange: [1, scale] }) },
-            ],
-          }}
-        >
-          <Art song={song} size={size} radius={0} />
-          <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.82)']} style={tileScrim}>
-            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
-              {song.title}
-            </Text>
-          </LinearGradient>
-        </Animated.View>
+          {/* the pressed cover: it lifts and grows a tiny bit */}
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: rect.x,
+              top: rect.y,
+              width: size,
+              height: size,
+              borderRadius: 12,
+              overflow: 'hidden',
+              backgroundColor: t.card,
+              elevation: 18,
+              shadowColor: '#000',
+              shadowOpacity: 0.45,
+              shadowRadius: 18,
+              shadowOffset: { width: 0, height: 10 },
+              transform: [
+                { translateX: grow.interpolate({ inputRange: [0, 1], outputRange: [0, moveX] }) },
+                { translateY: grow.interpolate({ inputRange: [0, 1], outputRange: [0, moveY] }) },
+                { scale: grow.interpolate({ inputRange: [0, 1], outputRange: [1, scale] }) },
+              ],
+            }}
+          >
+            <Art song={song} size={size} radius={0} />
+            <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.82)']} style={tileScrim}>
+              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
+                {song.title}
+              </Text>
+            </LinearGradient>
+          </Animated.View>
 
-        {/* the three options, on the side of the cover */}
-        <Animated.View
-          style={{
-            position: 'absolute',
-            left: panelX,
-            top: panelY,
-            width: panelW,
-            height: bigH,
-            borderRadius: 14,
-            backgroundColor: panelBg,
-            overflow: 'hidden',
-            elevation: 20,
-            shadowColor: '#000',
-            shadowOpacity: 0.35,
-            shadowRadius: 16,
-            shadowOffset: { width: 0, height: 8 },
-            opacity: open,
-            transform: [
-              { translateX: open.interpolate({ inputRange: [0, 1], outputRange: [side === 'right' ? -14 : 14, 0] }) },
-              { scale: open.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) },
-            ],
-          }}
-        >
-          <Row icon="share-outline" label="Share" color={t.text} onPress={() => close(onShare)} />
-          <Row icon="add-circle-outline" label="Add to playlist" color={t.text} onPress={() => close(onAdd)} />
-          <Row icon="trash-outline" label="Delete" color="#FF5A5F" onPress={() => close(onDelete)} last />
-        </Animated.View>
-      </View>
-    </Modal>
+          {/* the three options, on the side of the cover */}
+          <Animated.View
+            style={{
+              position: 'absolute',
+              left: panelX,
+              top: panelY,
+              width: panelW,
+              height: bigH,
+              borderRadius: 14,
+              backgroundColor: panelBg,
+              overflow: 'hidden',
+              elevation: 20,
+              shadowColor: '#000',
+              shadowOpacity: 0.35,
+              shadowRadius: 16,
+              shadowOffset: { width: 0, height: 8 },
+              opacity: open,
+              transform: [
+                { translateX: open.interpolate({ inputRange: [0, 1], outputRange: [side === 'right' ? -14 : 14, 0] }) },
+                { scale: open.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) },
+              ],
+            }}
+          >
+            <Row icon="share-outline" label="Share" color={t.text} onPress={openShare} />
+            <Row icon="add-circle-outline" label="Add to playlist" color={t.text} onPress={() => close(onAdd)} />
+            <Row icon="trash-outline" label="Delete" color="#FF5A5F" onPress={() => close(onDelete)} last />
+          </Animated.View>
+        </View>
+      </Modal>
+      {sharing ? <ShareSheet song={song} onClose={onClose} /> : null}
+    </>
   );
 }
 
