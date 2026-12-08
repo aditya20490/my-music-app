@@ -15,6 +15,7 @@ import {
   AppState,
   Animated,
   Easing,
+  DeviceEventEmitter,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -143,6 +144,7 @@ function MusicApp({ settings, updateSettings }) {
   const [songMenu, setSongMenu] = useState(null); // null, or { song, rect }: the long-press menu on a cover
   const [addTo, setAddTo] = useState(null); // null, or the song that is being added to a playlist
   const [toast, setToast] = useState({ text: '', n: 0 });
+  const [plMenu, setPlMenu] = useState(false); // the three-dot menu on a playlist page
   const [forYouStamp, setForYouStamp] = useState(0); // changes each time the For You tab is opened, so the playlists are rebuilt then
   const [refreshNo, setRefreshNo] = useState(0); // the Refresh button mixes the playlists again
   const [enrichTick, setEnrichTick] = useState(0); // lets the page show the online learning progress
@@ -231,6 +233,20 @@ function MusicApp({ settings, updateSettings }) {
   useEffect(() => {
     if (tab === 'foryou') setForYouStamp(Date.now());
   }, [tab]);
+
+  // While you pick songs for a playlist, the floating + (tools) button of the build is hidden
+  useEffect(() => {
+    DeviceEventEmitter.emit('musicPickMode', !!picking);
+  }, [!!picking]);
+  useEffect(
+    () => () => {
+      DeviceEventEmitter.emit('musicPickMode', false);
+    },
+    []
+  );
+  useEffect(() => {
+    setPlMenu(false);
+  }, [openGroup]);
 
   // ---------- Start up ----------
   useEffect(() => {
@@ -450,7 +466,14 @@ function MusicApp({ settings, updateSettings }) {
     setToast({ text: text, n: Date.now() });
   }
 
-  const pickedSet = useMemo(() => new Set(picked), [picked]);
+  // song id -> the number it was picked as (1, 2, 3...), shown inside the circle on the cover
+  const pickIndex = useMemo(() => {
+    const m = {};
+    picked.forEach((id, i) => {
+      m[id] = i + 1;
+    });
+    return m;
+  }, [picked]);
   const pickedSongs = useMemo(() => picked.map((id) => songsById[id]).filter(Boolean), [picked, songsById]);
 
   // Step 1 of a new playlist: the name and the cover photo
@@ -968,9 +991,9 @@ function MusicApp({ settings, updateSettings }) {
   const columns = gridMode ? (settings.view === 'grid4' ? 4 : 3) : 1;
   const tileSize = Math.floor((width - GRID_GAP * (columns - 1)) / columns);
   const albumSize = Math.floor((width - PAD * 2 - GAP) / 2);
-  const listBottom = (current ? 96 : 24) + insets.bottom;
+  const listBottom = (current && !picking ? 96 : 24) + insets.bottom;
 
-  const listExtra = useMemo(() => ({ currentId, favs, picking: !!picking, pickedSet }), [currentId, favs, picking, pickedSet]);
+  const listExtra = useMemo(() => ({ currentId, favs, picking: !!picking, pickIndex }), [currentId, favs, picking, pickIndex]);
 
   const renderSong = useCallback(
     ({ item, index }) =>
@@ -982,7 +1005,7 @@ function MusicApp({ settings, updateSettings }) {
           onPress={onSongPress}
           onLongPress={onSongLong}
           size={tileSize}
-          pick={picking ? pickedSet.has(item.id) : undefined}
+          pick={picking ? pickIndex[item.id] || 0 : undefined}
         />
       ) : (
         <SongRow
@@ -993,10 +1016,10 @@ function MusicApp({ settings, updateSettings }) {
           onLongPress={onSongLong}
           fav={favs.has(item.id)}
           onFav={toggleFav}
-          pick={picking ? pickedSet.has(item.id) : undefined}
+          pick={picking ? pickIndex[item.id] || 0 : undefined}
         />
       ),
-    [currentId, onSongPress, onSongLong, gridMode, tileSize, favs, toggleFav, picking, pickedSet]
+    [currentId, onSongPress, onSongLong, gridMode, tileSize, favs, toggleFav, picking, pickIndex]
   );
 
   const renderGroupSong = useCallback(
@@ -1349,7 +1372,7 @@ function MusicApp({ settings, updateSettings }) {
           onDone={finishPicking}
         />
       ) : null}
-      {picking ? <PickTray bottom={insets.bottom + (current ? 80 : 12)} songs={pickedSongs} onRemove={togglePick} /> : null}
+      {picking ? <PickTray bottom={insets.bottom + 12} songs={pickedSongs} onRemove={togglePick} /> : null}
 
       {/* Playlist / For You page */}
       {openedGroup ? (
@@ -1360,23 +1383,9 @@ function MusicApp({ settings, updateSettings }) {
             </TouchableOpacity>
             <View style={{ flex: 1 }} />
             {openedGroup.playlist ? (
-              <>
-                <TouchableOpacity
-                  style={s.headerBtn}
-                  onPress={() => beginPicking({ mode: 'edit', id: openedGroup.id, name: openedGroup.title, cover: openedGroup.cover }, openedGroup.songs.map((x) => x.id))}
-                >
-                  <Ionicons name="musical-notes" size={20} color={t.text} />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={s.headerBtn}
-                  onPress={() => setPlaylistEditor({ id: openedGroup.id, name: openedGroup.title, cover: openedGroup.cover || '', preIds: [] })}
-                >
-                  <Ionicons name="create-outline" size={22} color={t.text} />
-                </TouchableOpacity>
-                <TouchableOpacity style={s.headerBtn} onPress={() => deletePlaylist(openedGroup.id)}>
-                  <Ionicons name="trash-outline" size={22} color="#F87171" />
-                </TouchableOpacity>
-              </>
+              <TouchableOpacity style={s.headerBtn} onPress={() => setPlMenu((v) => !v)}>
+                <Ionicons name="ellipsis-horizontal" size={22} color={t.text} />
+              </TouchableOpacity>
             ) : null}
           </View>
           <FlatList
@@ -1433,11 +1442,75 @@ function MusicApp({ settings, updateSettings }) {
               </View>
             }
           />
+          {openedGroup.playlist && plMenu ? (
+            <>
+              <TouchableOpacity
+                activeOpacity={1}
+                onPress={() => setPlMenu(false)}
+                style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
+              />
+              <View
+                style={{
+                  position: 'absolute',
+                  top: insets.top + 8 + 40 + 6,
+                  right: 12,
+                  width: 230,
+                  borderRadius: 16,
+                  backgroundColor: t.card,
+                  borderWidth: 1,
+                  borderColor: t.track,
+                  overflow: 'hidden',
+                  elevation: 16,
+                  zIndex: 30,
+                }}
+              >
+                {[
+                  {
+                    icon: 'musical-notes-outline',
+                    label: 'Add or remove songs',
+                    color: t.text,
+                    run: () =>
+                      beginPicking(
+                        { mode: 'edit', id: openedGroup.id, name: openedGroup.title, cover: openedGroup.cover },
+                        openedGroup.songs.map((x) => x.id)
+                      ),
+                  },
+                  {
+                    icon: 'create-outline',
+                    label: 'Edit name and cover',
+                    color: t.text,
+                    run: () => setPlaylistEditor({ id: openedGroup.id, name: openedGroup.title, cover: openedGroup.cover || '', preIds: [] }),
+                  },
+                  { icon: 'trash-outline', label: 'Delete playlist', color: '#F87171', run: () => deletePlaylist(openedGroup.id) },
+                ].map((it, i, arr) => (
+                  <TouchableOpacity
+                    key={it.label}
+                    activeOpacity={0.6}
+                    onPress={() => {
+                      setPlMenu(false);
+                      it.run();
+                    }}
+                    style={{
+                      height: 50,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      paddingHorizontal: 16,
+                      borderBottomWidth: i === arr.length - 1 ? 0 : 1,
+                      borderBottomColor: t.track,
+                    }}
+                  >
+                    <Ionicons name={it.icon} size={20} color={it.color} />
+                    <Text style={{ marginLeft: 14, color: it.color, fontSize: 15, fontWeight: '600' }}>{it.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          ) : null}
         </View>
       ) : null}
 
-      {/* Mini player */}
-      {current ? (
+      {/* Mini player (not shown while you pick songs for a playlist) */}
+      {current && !picking ? (
         <MiniPlayer
           song={current}
           progress={progress}
@@ -1543,7 +1616,7 @@ function MusicApp({ settings, updateSettings }) {
         }}
       />
 
-      <Toast key={toast.n} text={toast.text} bottom={insets.bottom + (current ? 96 : 24) + (picking ? 72 : 0)} />
+      <Toast key={toast.n} text={toast.text} bottom={insets.bottom + (current && !picking ? 96 : 24) + (picking ? 72 : 0)} />
 
       {/* Settings: a full screen of its own, only exists while it is open */}
       {sheetOpen ? (
