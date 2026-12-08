@@ -311,6 +311,7 @@ export function AddToPlaylistSheet({ visible, song, playlists, songsById, onClos
 // rect = where the pressed tile sits on the screen. The rest of the screen blurs, the cover grows a little,
 // and Share / Delete / Add to playlist appear on its side.
 const GROW = 1.07;
+const MIN_H = 138; // the grown cover and the options box are always the same height (never shorter than this)
 const PANEL_W = 190;
 
 export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
@@ -325,28 +326,31 @@ export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
   const size = rect.w;
   const gap = 14;
   const edge = 8;
-  const bigW = size * GROW;
-  const bigGap = (bigW - size) / 2;
+  // the cover grows to this height, and the options box is exactly this tall, top and bottom lined up with the cover
+  const bigH = Math.max(size * GROW, MIN_H);
+  const scale = bigH / size;
+  const pad = (bigH - size) / 2; // how far the grown cover sticks out on every side
+  const rowH = bigH / 3;
 
   // where the cover should sit: not under the status bar or the bottom edge
   const topLimit = insets.top + 10;
-  const bottomLimit = height - insets.bottom - 14 - size * (GROW - 1);
-  const ty = Math.max(topLimit, Math.min(rect.y, bottomLimit));
+  const bottomLimit = height - insets.bottom - 14 - bigH;
+  const grownTop = Math.max(topLimit, Math.min(rect.y - pad, bottomLimit));
+  const ty = grownTop + pad;
   let tx = rect.x;
   let side = 'right';
-  const roomRight = width - edge - (rect.x + size + bigGap + gap);
-  const roomLeft = rect.x - bigGap - gap - edge;
+  const roomRight = width - edge - (rect.x + size + pad + gap);
+  const roomLeft = rect.x - pad - gap - edge;
   if (roomRight >= PANEL_W) side = 'right';
   else if (roomLeft >= PANEL_W) side = 'left';
   else {
     // no room on either side (middle column): the cover slides to the left edge to make room
-    tx = 16 + bigGap;
+    tx = 16 + pad;
     side = 'right';
   }
-  const panelW = Math.min(PANEL_W, side === 'right' ? width - edge - (tx + size + bigGap + gap) : PANEL_W);
-  const panelX = side === 'right' ? tx + size + bigGap + gap : rect.x - bigGap - gap - panelW;
-  const panelH = 3 * 52 + 12;
-  const panelY = Math.max(topLimit, Math.min(ty, height - insets.bottom - panelH - 12));
+  const panelW = Math.min(PANEL_W, side === 'right' ? width - edge - (tx + size + pad + gap) : PANEL_W);
+  const panelX = side === 'right' ? tx + size + pad + gap : rect.x - pad - gap - panelW;
+  const panelY = grownTop;
 
   const moveX = tx - rect.x;
   const moveY = ty - rect.y;
@@ -384,7 +388,7 @@ export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
       activeOpacity={0.6}
       onPress={onPress}
       style={{
-        height: 52,
+        height: rowH,
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 16,
@@ -426,7 +430,7 @@ export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
             transform: [
               { translateX: grow.interpolate({ inputRange: [0, 1], outputRange: [0, moveX] }) },
               { translateY: grow.interpolate({ inputRange: [0, 1], outputRange: [0, moveY] }) },
-              { scale: grow.interpolate({ inputRange: [0, 1], outputRange: [1, GROW] }) },
+              { scale: grow.interpolate({ inputRange: [0, 1], outputRange: [1, scale] }) },
             ],
           }}
         >
@@ -445,7 +449,8 @@ export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
             left: panelX,
             top: panelY,
             width: panelW,
-            borderRadius: 16,
+            height: bigH,
+            borderRadius: 14,
             backgroundColor: panelBg,
             overflow: 'hidden',
             elevation: 20,
