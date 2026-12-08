@@ -106,17 +106,44 @@ export function Art({ song, size, radius = 12 }) {
   );
 }
 
+// ---------- Round tick shown on songs while you pick songs for a playlist ----------
+export function PickMark({ on, style }) {
+  const { t } = useTheme();
+  return (
+    <View
+      pointerEvents="none"
+      style={[
+        {
+          width: 26,
+          height: 26,
+          borderRadius: 13,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: on ? t.accent : 'rgba(0,0,0,0.45)',
+          borderWidth: 2,
+          borderColor: '#FFFFFF',
+        },
+        style,
+      ]}
+    >
+      {on ? <Ionicons name="checkmark" size={16} color={t.onAccent} /> : null}
+    </View>
+  );
+}
+
 // ---------- List view row ----------
-export const SongRow = React.memo(function SongRow({ song, index, active, onPress, onLongPress, fav, onFav }) {
+// pick: undefined = normal row. true / false = the row is in "pick songs" mode (ticked or not).
+export const SongRow = React.memo(function SongRow({ song, index, active, onPress, onLongPress, fav, onFav, pick }) {
   const { t, s } = useTheme();
   const sub = (song.artist || 'Unknown artist') + (song.album ? '  •  ' + song.album : '');
   return (
     <TouchableOpacity
       activeOpacity={0.7}
-      style={s.row}
+      style={[s.row, pick ? { backgroundColor: t.accent + '1F' } : null]}
       onPress={() => onPress(index)}
       onLongPress={onLongPress ? () => onLongPress(index) : undefined}
     >
+      {pick !== undefined ? <PickMark on={pick} style={{ marginRight: 12 }} /> : null}
       <Art song={song} size={54} radius={12} />
       <View style={s.rowText}>
         <Text style={[s.rowTitle, active && { color: t.accent }]} numberOfLines={1}>
@@ -143,7 +170,7 @@ export const SongRow = React.memo(function SongRow({ song, index, active, onPres
         </View>
       ) : null}
       <Text style={s.rowTime}>{formatTime(song.duration)}</Text>
-      {onFav ? (
+      {onFav && pick === undefined ? (
         <TouchableOpacity
           onPress={() => onFav(song.id)}
           hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
@@ -158,16 +185,30 @@ export const SongRow = React.memo(function SongRow({ song, index, active, onPres
 });
 
 // ---------- Grid view tile (big cover, name at the very bottom, one line) ----------
-export const SongTile = React.memo(function SongTile({ song, index, active, onPress, onLongPress, size }) {
+// A long press hands over where the tile is on the screen, so the song menu can lift this very cover.
+// pick: undefined = normal tile. true / false = the tile is in "pick songs" mode (ticked or not).
+export const SongTile = React.memo(function SongTile({ song, index, active, onPress, onLongPress, size, pick }) {
   const { t, s } = useTheme();
+  const spot = useRef(null);
+  const handleLong = () => {
+    if (!onLongPress) return;
+    const el = spot.current;
+    if (el && typeof el.measureInWindow === 'function') {
+      el.measureInWindow((x, y, w, h) => onLongPress(index, { x, y, w, h }));
+    } else {
+      onLongPress(index);
+    }
+  };
   return (
     <TouchableOpacity
       activeOpacity={0.8}
       onPress={() => onPress(index)}
-      onLongPress={onLongPress ? () => onLongPress(index) : undefined}
+      onLongPress={onLongPress ? handleLong : undefined}
+      delayLongPress={380}
       style={[s.tile, { width: size, height: size }]}
     >
       <Art song={song} size={size} radius={0} />
+      <View ref={spot} collapsable={false} pointerEvents="none" style={StyleSheet.absoluteFill} />
       <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.82)']} style={s.tileScrim}>
         <Text style={s.tileTitle} numberOfLines={1}>
           {song.title}
@@ -195,6 +236,8 @@ export const SongTile = React.memo(function SongTile({ song, index, active, onPr
         </View>
       ) : null}
       {active ? <View pointerEvents="none" style={[s.tileActive, { borderColor: t.accent }]} /> : null}
+      {pick ? <View pointerEvents="none" style={[s.tileActive, { borderColor: t.accent, backgroundColor: t.accent + '33' }]} /> : null}
+      {pick !== undefined ? <PickMark on={pick} style={{ position: 'absolute', top: 6, right: 6 }} /> : null}
     </TouchableOpacity>
   );
 });
