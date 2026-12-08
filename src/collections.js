@@ -1,4 +1,4 @@
-// Saves your favorites, hidden albums and your own albums inside the app only.
+// Saves your favorites and your playlists inside the app only.
 // Nothing here touches the songs on the phone.
 let AS = null;
 try {
@@ -9,9 +9,9 @@ try {
 }
 
 const FAV_KEY = 'mm_favs_v1';
-const HIDDEN_KEY = 'mm_hidden_albums_v2'; // v2 keeps the album names too
-const OLD_HIDDEN_KEY = 'mm_hidden_albums_v1'; // from the older build, thrown away
-const ALBUMS_KEY = 'mm_custom_albums_v1';
+const OLD_HIDDEN_KEY = 'mm_hidden_albums_v1'; // from an older build, thrown away
+const ALBUMS_KEY = 'mm_custom_albums_v1'; // the old "My album" lists, turned into playlists the first time
+const PLAYLISTS_KEY = 'mm_playlists_v1';
 
 let storageError = '';
 
@@ -42,17 +42,41 @@ async function writeJSON(key, value) {
   }
 }
 
+function cleanPlaylists(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((p) => p && typeof p === 'object' && p.id)
+    .map((p) => ({
+      id: String(p.id),
+      name: String(p.name || 'Playlist'),
+      cover: typeof p.cover === 'string' ? p.cover : '',
+      songIds: Array.isArray(p.songIds) ? p.songIds.map((x) => String(x)) : [],
+    }));
+}
+
 export async function loadCollections() {
   const favs = await readJSON(FAV_KEY, []);
-  const hiddenRaw = await readJSON(HIDDEN_KEY, {});
-  const albums = await readJSON(ALBUMS_KEY, []);
+  let playlists = null;
+  try {
+    const raw = AS ? await AS.getItem(PLAYLISTS_KEY) : null;
+    if (raw) playlists = cleanPlaylists(JSON.parse(raw));
+  } catch (e) {
+    storageError = e && e.message ? String(e.message).slice(0, 120) : 'read failed';
+  }
+  if (playlists === null) {
+    // first time with playlists: the albums you made before become playlists, so nothing is lost
+    const albums = await readJSON(ALBUMS_KEY, []);
+    playlists = cleanPlaylists(
+      (Array.isArray(albums) ? albums : []).map((a) => ({ id: 'p' + String(a.id), name: a && a.name, cover: '', songIds: a && a.songIds }))
+    );
+    if (playlists.length > 0) await writeJSON(PLAYLISTS_KEY, playlists);
+  }
   try {
     if (AS) await AS.removeItem(OLD_HIDDEN_KEY);
   } catch (e) {}
   return {
     favs: new Set(Array.isArray(favs) ? favs : []),
-    hidden: hiddenRaw && typeof hiddenRaw === 'object' && !Array.isArray(hiddenRaw) ? hiddenRaw : {},
-    customAlbums: Array.isArray(albums) ? albums : [],
+    playlists: playlists,
   };
 }
 
@@ -60,12 +84,7 @@ export function saveFavs(set) {
   return writeJSON(FAV_KEY, Array.from(set));
 }
 
-// hidden: { albumKey: { title, sub } }
-export function saveHidden(hiddenObj) {
-  return writeJSON(HIDDEN_KEY, hiddenObj);
-}
-
-// albums: [{ id, name, songIds: [] }]
-export function saveCustomAlbums(list) {
-  return writeJSON(ALBUMS_KEY, list);
+// playlists: [{ id, name, cover (a picture file path, or '' for none), songIds: [] }]
+export function savePlaylists(list) {
+  return writeJSON(PLAYLISTS_KEY, list);
 }
