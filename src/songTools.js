@@ -95,6 +95,45 @@ export async function fileSizeOf(fileUrl) {
   }
 }
 
+// ---------- pictures that go out with a shared song ----------
+// They are copied into one small folder under a readable name ("One Dance - album cover.jpg"), so the person who receives
+// them sees a normal file name. The copy is byte for byte: nothing is resized or compressed.
+const SHARE_DIR = FSL && FSL.cacheDirectory ? FSL.cacheDirectory + 'share/' : null;
+
+function safeFileName(name) {
+  const s = String(name || 'file')
+    .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return s || 'file';
+}
+
+// Removes the pictures of earlier shares
+export async function clearShareCache() {
+  try {
+    if (FSL && SHARE_DIR) await FSL.deleteAsync(SHARE_DIR, { idempotent: true });
+  } catch (e) {}
+}
+
+// Copies a picture into the share folder under baseName. Returns the new file:// address,
+// or the old address when the copy is not possible (the picture is then shared under its old name).
+export async function copyForShare(fileUrl, baseName) {
+  const from = String(fileUrl);
+  try {
+    if (!FSL || !SHARE_DIR || typeof FSL.copyAsync !== 'function') return from;
+    await FSL.makeDirectoryAsync(SHARE_DIR, { intermediates: true });
+    const m = from.split('?')[0].match(/\.([A-Za-z0-9]{2,5})$/);
+    const ext = m ? m[1].toLowerCase() : 'jpg';
+    const to = SHARE_DIR + safeFileName(baseName) + '.' + ext;
+    await FSL.deleteAsync(to, { idempotent: true });
+    await FSL.copyAsync({ from: from.indexOf('://') >= 0 ? from : 'file://' + from, to: to });
+    return to;
+  } catch (e) {
+    return from;
+  }
+}
+
 // Shares the real audio file together with one or more pictures (already turned into content addresses).
 //  opts.pkg   = the app to send to straight away ('' = the phone's own share list, 'sms' = the default messages app)
 //  opts.audio = false sends only the pictures (for apps like Instagram Stories that cannot take a song)
