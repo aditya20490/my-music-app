@@ -26,20 +26,30 @@ import { ThemeContext, getTheme, makeStyles, useTheme } from './src/theme';
 import * as Lib from './src/library';
 import * as Collections from './src/collections';
 import * as Sizes from './src/sizes';
-import { sortByMode, groupSongs, SORT_MODES } from './src/utils';
+import { sortByMode, SORT_MODES } from './src/utils';
 import {
   Art,
   SongRow,
   SongTile,
-  GroupTile,
-  ArtistRow,
   MiniPlayer,
   ROW_H,
 } from './src/ui';
 import NowPlaying from './src/NowPlaying';
 import EditSong from './src/EditSong';
 import FastScroll from './src/FastScroll';
-import AlbumEditor from './src/AlbumEditor';
+import {
+  PlaylistEditor,
+  PlaylistTile,
+  PlaylistCover,
+  AddToPlaylistSheet,
+  SongMenu,
+  PickBar,
+  PickTray,
+  Toast,
+  deletePlaylistCover,
+} from './src/PlaylistUI';
+import * as SongTools from './src/songTools';
+import { clearEdit } from './src/edits';
 import DynamicIsland from './src/DynamicIsland';
 import SettingsScreen from './src/SettingsScreen';
 import * as ForYouStore from './src/foryou/store';
@@ -58,13 +68,12 @@ const GRID_GAP = 2; // tiny gap between grid tiles, none at the screen edges
 
 const TABS = [
   { key: 'songs', label: 'Songs', icon: 'musical-notes' },
-  { key: 'albums', label: 'Albums', icon: 'albums' },
-  { key: 'artists', label: 'Artists', icon: 'person' },
+  { key: 'playlists', label: 'Playlists', icon: 'albums' },
   { key: 'favs', label: 'Favorites', icon: 'heart' },
   { key: 'foryou', label: 'For You', icon: 'sparkles' },
 ];
 
-// The tab bar. Text only, so five tabs fit on one line.
+// The tab bar. Text only, so the tabs fit on one line.
 function TabBar({ items, value, onChange }) {
   const { t, s } = useTheme();
   return (
@@ -127,11 +136,13 @@ function MusicApp({ settings, updateSettings }) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editSong, setEditSong] = useState(null);
   const [favs, setFavs] = useState(() => new Set()); // favorite song ids (saved inside the app only)
-  const [hidden, setHidden] = useState({}); // hidden albums: { key: { title, sub } } (saved inside the app only)
-  const [customAlbums, setCustomAlbums] = useState([]); // your own albums: [{ id, name, songIds }]
-  const [albumEditor, setAlbumEditor] = useState(null); // null, or { id, name, songIds }
-  const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState({});
+  const [playlists, setPlaylists] = useState([]); // your playlists: [{ id, name, cover, songIds }] (saved inside the app only)
+  const [playlistEditor, setPlaylistEditor] = useState(null); // null, or { id, name, cover, preIds } (name + cover photo screen)
+  const [picking, setPicking] = useState(null); // null, or { mode: 'new' | 'edit', id, name, cover }: choosing songs on the home screen
+  const [picked, setPicked] = useState([]); // the song ids picked so far (kept while you search)
+  const [songMenu, setSongMenu] = useState(null); // null, or { song, rect }: the long-press menu on a cover
+  const [addTo, setAddTo] = useState(null); // null, or the song that is being added to a playlist
+  const [toast, setToast] = useState({ text: '', n: 0 });
   const [forYouStamp, setForYouStamp] = useState(0); // changes each time the For You tab is opened, so the playlists are rebuilt then
   const [refreshNo, setRefreshNo] = useState(0); // the Refresh button mixes the playlists again
   const [enrichTick, setEnrichTick] = useState(0); // lets the page show the online learning progress
@@ -147,6 +158,7 @@ function MusicApp({ settings, updateSettings }) {
   const volumeRef = useRef(1);
   const favsRef = useRef(new Set());
   const lastMixRef = useRef(null);
+  const playlistsRef = useRef([]);
 
   const player = Engine.player;
   const status = Engine.usePlayerStatus();
@@ -229,8 +241,8 @@ function MusicApp({ settings, updateSettings }) {
       try {
         const c = await Collections.loadCollections();
         setFavs(c.favs);
-        setHidden(c.hidden);
-        setCustomAlbums(c.customAlbums);
+        playlistsRef.current = c.playlists;
+        setPlaylists(c.playlists);
       } catch (e) {}
       try {
         setSizes(await Sizes.loadSizes());
@@ -278,23 +290,27 @@ function MusicApp({ settings, updateSettings }) {
     return () => sub.remove();
   }, [dismissSearch]);
 
-  // Whenever something opens on top of the home screen (player, editor, settings, album page),
+  // Whenever something opens on top of the home screen (player, editor, settings, playlist page),
   // the search box lets go of the focus, so the keyboard does not pop up again when you come back
   useEffect(() => {
-    if (playerOpen || editSong || albumEditor || sheetOpen || openGroup) dismissSearch();
-  }, [playerOpen, editSong, albumEditor, sheetOpen, openGroup, dismissSearch]);
+    if (playerOpen || editSong || playlistEditor || sheetOpen || openGroup || songMenu || addTo) dismissSearch();
+  }, [playerOpen, editSong, playlistEditor, sheetOpen, openGroup, songMenu, addTo, dismissSearch]);
 
-  // Android back button: closes Settings, cancels selecting, closes the album / artist page,
-  // or undoes the current search (clears the search and goes back to the normal home screen)
+  // Android back button: closes Settings, stops picking songs (first it clears the search, if you typed one),
+  // closes the playlist page, or undoes the current search (clears the search and goes back to the normal home screen)
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (sheetOpen) {
         setSheetOpen(false);
         return true;
       }
-      if (selecting) {
-        setSelecting(false);
-        setSelected({});
+      if (picking) {
+        if (query.length > 0) {
+          dismissSearch();
+          setQuery('');
+        } else {
+          cancelPicking();
+        }
         return true;
       }
       if (openGroup) {
@@ -309,20 +325,7 @@ function MusicApp({ settings, updateSettings }) {
       return false;
     });
     return () => sub.remove();
-  }, [openGroup, selecting, sheetOpen, query, dismissSearch]);
-
-  // Leaving the Albums tab cancels selecting
-  useEffect(() => {
-    if (tab !== 'albums') {
-      setSelecting(false);
-      setSelected({});
-    }
-  }, [tab]);
-
-  // Un-selecting the last album ends selecting
-  useEffect(() => {
-    if (selecting && Object.keys(selected).length === 0) setSelecting(false);
-  }, [selected, selecting]);
+  }, [openGroup, picking, sheetOpen, query, dismissSearch]);
 
   async function ensurePermission() {
     try {
@@ -420,89 +423,190 @@ function MusicApp({ settings, updateSettings }) {
     });
   }, []);
 
-  // ---------- Albums (real ones from the files + the ones you made) ----------
-  const realAlbums = useMemo(() => groupSongs(songs, 'album'), [songs]);
-
-  const customGroups = useMemo(
+  // ---------- Playlists ----------
+  const playlistGroups = useMemo(
     () =>
-      customAlbums
-        .map((a) => ({
-          key: 'c:' + a.id,
-          title: a.name,
-          sub: 'My album',
-          custom: true,
-          id: a.id,
-          unknown: false,
-          songs: a.songIds.map((id) => songsById[id]).filter(Boolean),
-        }))
-        .filter((g) => g.songs.length > 0),
-    [customAlbums, songsById]
+      playlists.map((p) => ({
+        key: 'pl:' + p.id,
+        id: p.id,
+        title: p.name,
+        sub: '',
+        cover: p.cover,
+        playlist: true,
+        songs: p.songIds.map((id) => songsById[id]).filter(Boolean),
+      })),
+    [playlists, songsById]
   );
 
-  const allGroups = useMemo(() => [...customGroups, ...realAlbums], [customGroups, realAlbums]);
-
-  // Hidden albums only disappear from the Albums tab. Songs are never hidden.
-  const albums = useMemo(() => allGroups.filter((g) => !hidden[g.key]), [allGroups, hidden]);
-
-  const hiddenList = useMemo(
-    () => Object.keys(hidden).map((k) => ({ key: k, title: hidden[k].title, sub: hidden[k].sub })),
-    [hidden]
-  );
-
-  function hideSelected() {
-    const byKey = {};
-    allGroups.forEach((g) => {
-      byKey[g.key] = g;
-    });
-    const next = { ...hidden };
-    Object.keys(selected).forEach((k) => {
-      const g = byKey[k];
-      next[k] = { title: g ? g.title : k, sub: g ? g.sub : '' };
-    });
-    setHidden(next);
-    Collections.saveHidden(next);
-    setSelecting(false);
-    setSelected({});
+  // Every change to the playlists goes through here, so it is always saved
+  function commitPlaylists(update) {
+    const next = update(playlistsRef.current);
+    playlistsRef.current = next;
+    setPlaylists(next);
+    Collections.savePlaylists(next);
   }
 
-  function unhideAlbum(key) {
-    const next = { ...hidden };
-    delete next[key];
-    setHidden(next);
-    Collections.saveHidden(next);
+  function showToast(text) {
+    setToast({ text: text, n: Date.now() });
   }
 
-  function cancelSelect() {
-    setSelecting(false);
-    setSelected({});
+  const pickedSet = useMemo(() => new Set(picked), [picked]);
+  const pickedSongs = useMemo(() => picked.map((id) => songsById[id]).filter(Boolean), [picked, songsById]);
+
+  // Step 1 of a new playlist: the name and the cover photo
+  function startNewPlaylist(preIds) {
+    setPlaylistEditor({ id: null, name: '', cover: '', preIds: preIds || [] });
   }
 
-  function saveAlbum(a) {
-    let next;
-    if (a.id) {
-      next = customAlbums.map((x) => (x.id === a.id ? { ...x, name: a.name, songIds: a.songIds } : x));
+  // Step 2: you are taken to the home screen to pick the songs (the songs in preIds are already ticked)
+  function beginPicking(info, ids) {
+    setPicking(info);
+    setPicked(ids || []);
+    setOpenGroup(null);
+    setQuery('');
+    setTab('songs');
+  }
+
+  function onEditorSubmit(r) {
+    const editor = playlistEditor;
+    setPlaylistEditor(null);
+    if (r.id) {
+      const old = playlistsRef.current.find((p) => p.id === r.id);
+      if (old && old.cover && old.cover !== r.cover) deletePlaylistCover(old.cover);
+      commitPlaylists((list) => list.map((p) => (p.id === r.id ? { ...p, name: r.name, cover: r.cover } : p)));
     } else {
-      next = [...customAlbums, { id: 'a' + Date.now(), name: a.name, songIds: a.songIds }];
+      beginPicking({ mode: 'new', id: null, name: r.name, cover: r.cover }, editor ? editor.preIds : []);
     }
-    setCustomAlbums(next);
-    Collections.saveCustomAlbums(next);
-    setAlbumEditor(null);
   }
 
-  function deleteCustomAlbum(id) {
-    Alert.alert('Delete this album?', 'Only the album is removed. The songs stay on your phone.', [
+  // Tick / un-tick one song. The ticks do not depend on the search, so they stay while you search.
+  const togglePick = useCallback((id) => {
+    setPicked((prev) => (prev.indexOf(id) >= 0 ? prev.filter((x) => x !== id) : [...prev, id]));
+  }, []);
+
+  // "All": ticks every song you can see right now (the ones already ticked stay ticked)
+  function pickAllVisible() {
+    setPicked((prev) => {
+      const have = new Set(prev);
+      const add = songList.map((x) => x.id).filter((id) => !have.has(id));
+      return add.length > 0 ? [...prev, ...add] : prev;
+    });
+  }
+
+  function cancelPicking() {
+    const p = picking;
+    setPicking(null);
+    setPicked([]);
+    if (p && p.mode === 'new' && p.cover) deletePlaylistCover(p.cover);
+    if (p && p.mode === 'edit') {
+      setTab('playlists');
+      setOpenGroup({ type: 'playlist', key: 'pl:' + p.id });
+    }
+  }
+
+  function finishPicking() {
+    const p = picking;
+    if (!p) return;
+    if (p.mode === 'new') {
+      if (picked.length === 0) return;
+      const pl = { id: 'p' + Date.now(), name: p.name, cover: p.cover || '', songIds: picked };
+      commitPlaylists((list) => [...list, pl]);
+      setPicking(null);
+      setPicked([]);
+      setQuery('');
+      setTab('playlists');
+      showToast('Playlist "' + p.name + '" created');
+    } else {
+      commitPlaylists((list) => list.map((x) => (x.id === p.id ? { ...x, songIds: picked } : x)));
+      setPicking(null);
+      setPicked([]);
+      setQuery('');
+      setTab('playlists');
+      setOpenGroup({ type: 'playlist', key: 'pl:' + p.id });
+      showToast('Playlist updated');
+    }
+  }
+
+  function deletePlaylist(id) {
+    Alert.alert('Delete this playlist?', 'Only the playlist is removed. The songs stay on your phone.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: () => {
-          const next = customAlbums.filter((a) => a.id !== id);
-          setCustomAlbums(next);
-          Collections.saveCustomAlbums(next);
+          const old = playlistsRef.current.find((p) => p.id === id);
+          if (old && old.cover) deletePlaylistCover(old.cover);
+          commitPlaylists((list) => list.filter((p) => p.id !== id));
           setOpenGroup(null);
         },
       },
     ]);
+  }
+
+  // From the long-press menu: put one song in a playlist you already have
+  function addSongToPlaylist(pl, song) {
+    setAddTo(null);
+    if (pl.songIds.indexOf(song.id) >= 0) {
+      showToast('Already in "' + pl.name + '"');
+      return;
+    }
+    commitPlaylists((list) => list.map((x) => (x.id === pl.id ? { ...x, songIds: [...x.songIds, song.id] } : x)));
+    showToast('Added to "' + pl.name + '"');
+  }
+
+  // From the long-press menu: delete the song from the phone (asks first)
+  function confirmDeleteSong(song) {
+    const bundle = song.versions && song.versions.length > 1;
+    Alert.alert(
+      'Delete this song?',
+      (bundle
+        ? 'The whole bundle file (all ' + song.versions.length + ' versions) will be deleted from your phone.'
+        : '"' + song.title + '" will be deleted from your phone.') + ' Android may ask you to confirm. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => deleteSongNow(song) },
+      ]
+    );
+  }
+
+  async function deleteSongNow(song) {
+    const ok = await SongTools.deleteSongFile(song);
+    if (!ok) {
+      showToast('The song was not deleted');
+      return;
+    }
+    const ids = new Set([song.id]);
+    if (song.versions) song.versions.forEach((v) => ids.add(v.id));
+    const gone = (x) => !!x && (ids.has(x.id) || (!!x.bundleId && ids.has(x.bundleId)));
+    // if it is playing (or waiting in the queue), take it out first
+    if (current && gone(current)) {
+      try {
+        player.pause();
+      } catch (e) {}
+      setPlayerOpen(false);
+      setQueue([]);
+      setCurrentIndex(-1);
+    } else if (queue.some(gone)) {
+      const keep = queue.filter((x) => !gone(x));
+      setQueue(keep);
+      setCurrentIndex(queued ? keep.findIndex((x) => x.id === queued.id) : -1);
+    }
+    setSongs((prev) => prev.filter((x) => !gone(x)));
+    commitPlaylists((list) => list.map((p) => ({ ...p, songIds: p.songIds.filter((id) => !ids.has(id)) })));
+    setFavs((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      ids.forEach((id) => {
+        if (next.delete(id)) changed = true;
+      });
+      if (!changed) return prev;
+      Collections.saveFavs(next);
+      return next;
+    });
+    try {
+      clearEdit(song.id);
+    } catch (e) {}
+    showToast('Song deleted');
   }
 
   // ---------- Lists ----------
@@ -529,20 +633,11 @@ function MusicApp({ settings, updateSettings }) {
   // The songs shown on the current tab (Songs or Favorites)
   const songList = tab === 'favs' ? favSongs : filtered;
 
-  const needArtists = tab === 'artists' || (openGroup && openGroup.type === 'artist');
-  const artists = useMemo(() => (needArtists ? groupSongs(songs, 'artist') : []), [songs, needArtists]);
-
-  const visibleAlbums = useMemo(() => {
+  const visiblePlaylists = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return albums;
-    return albums.filter((g) => g.title.toLowerCase().includes(q) || g.sub.toLowerCase().includes(q));
-  }, [albums, query]);
-
-  const visibleArtists = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return artists;
-    return artists.filter((g) => g.title.toLowerCase().includes(q));
-  }, [artists, query]);
+    if (!q) return playlistGroups;
+    return playlistGroups.filter((g) => g.title.toLowerCase().includes(q));
+  }, [playlistGroups, query]);
 
   // The For You playlists (worked out from your songs, your listening and what the internet knows about your artists)
   const mixes = useMemo(() => {
@@ -571,9 +666,8 @@ function MusicApp({ settings, updateSettings }) {
       if (found) lastMixRef.current = found;
       return found || (lastMixRef.current && lastMixRef.current.key === openGroup.key ? lastMixRef.current : null);
     }
-    const list = openGroup.type === 'album' ? allGroups : artists;
-    return list.find((g) => g.key === openGroup.key) || null;
-  }, [openGroup, allGroups, artists, mixes]);
+    return playlistGroups.find((g) => g.key === openGroup.key) || null;
+  }, [openGroup, playlistGroups, mixes]);
 
   const refreshMixes = useCallback(() => {
     setRefreshNo(ForYouStore.bumpRefresh());
@@ -620,12 +714,18 @@ function MusicApp({ settings, updateSettings }) {
   // Tapping a song plays the list in its normal order (shuffle is switched off)
   const onSongPress = useCallback(
     (index) => {
+      if (picking) {
+        // picking songs for a playlist: a tap ticks / un-ticks the song
+        const sg = songList[index];
+        if (sg) togglePick(sg.id);
+        return;
+      }
       originalRef.current = songList;
       if (settings.shuffle) updateSettings({ shuffle: false });
       playAt(songList, index);
       setPlayerOpen(true); // the player opens with its cover-grow animation
     },
-    [songList, playAt, settings.shuffle, updateSettings]
+    [songList, playAt, settings.shuffle, updateSettings, picking, togglePick]
   );
 
   const onGroupSongPress = useCallback(
@@ -639,12 +739,16 @@ function MusicApp({ settings, updateSettings }) {
     [openedGroup, playAt, settings.shuffle, updateSettings]
   );
 
-  // Long press a song to edit it
+  // Long press on a cover in the grid: the screen blurs, the cover grows a little and the song menu appears on its side.
+  // (A long press on a row in the list view still opens the song editor.)
   const onSongLong = useCallback(
-    (index) => {
-      if (songList[index]) setEditSong(songList[index]);
+    (index, rect) => {
+      const sg = songList[index];
+      if (!sg || picking) return;
+      if (rect && rect.w > 0) setSongMenu({ song: sg, rect: rect });
+      else setEditSong(sg);
     },
-    [songList]
+    [songList, picking]
   );
 
   const onGroupSongLong = useCallback(
@@ -866,7 +970,7 @@ function MusicApp({ settings, updateSettings }) {
   const albumSize = Math.floor((width - PAD * 2 - GAP) / 2);
   const listBottom = (current ? 96 : 24) + insets.bottom;
 
-  const listExtra = useMemo(() => ({ currentId, favs }), [currentId, favs]);
+  const listExtra = useMemo(() => ({ currentId, favs, picking: !!picking, pickedSet }), [currentId, favs, picking, pickedSet]);
 
   const renderSong = useCallback(
     ({ item, index }) =>
@@ -878,6 +982,7 @@ function MusicApp({ settings, updateSettings }) {
           onPress={onSongPress}
           onLongPress={onSongLong}
           size={tileSize}
+          pick={picking ? pickedSet.has(item.id) : undefined}
         />
       ) : (
         <SongRow
@@ -888,9 +993,10 @@ function MusicApp({ settings, updateSettings }) {
           onLongPress={onSongLong}
           fav={favs.has(item.id)}
           onFav={toggleFav}
+          pick={picking ? pickedSet.has(item.id) : undefined}
         />
       ),
-    [currentId, onSongPress, onSongLong, gridMode, tileSize, favs, toggleFav]
+    [currentId, onSongPress, onSongLong, gridMode, tileSize, favs, toggleFav, picking, pickedSet]
   );
 
   const renderGroupSong = useCallback(
@@ -908,55 +1014,14 @@ function MusicApp({ settings, updateSettings }) {
     [currentId, onGroupSongPress, onGroupSongLong, favs, toggleFav]
   );
 
-  // Albums: tap opens (or selects while selecting), long press starts selecting
-  const onAlbumPress = useCallback(
-    (g) => {
-      if (selecting) {
-        setSelected((prev) => {
-          const n = { ...prev };
-          if (n[g.key]) delete n[g.key];
-          else n[g.key] = true;
-          return n;
-        });
-      } else {
-        setOpenGroup({ type: 'album', key: g.key });
-      }
-    },
-    [selecting]
+  const openPlaylist = useCallback((g) => setOpenGroup({ type: 'playlist', key: g.key }), []);
+  const renderPlaylist = useCallback(
+    ({ item }) => <PlaylistTile group={item} size={albumSize} onPress={openPlaylist} />,
+    [albumSize, openPlaylist]
   );
-
-  const onAlbumLong = useCallback((g) => {
-    setSelecting(true);
-    setSelected((prev) => ({ ...prev, [g.key]: true }));
-  }, []);
-
-  const openArtist = useCallback((g) => setOpenGroup({ type: 'artist', key: g.key }), []);
-
-  const renderAlbum = useCallback(
-    ({ item }) => (
-      <GroupTile
-        group={item}
-        size={albumSize}
-        onPress={onAlbumPress}
-        onLongPress={onAlbumLong}
-        selecting={selecting}
-        selected={!!selected[item.key]}
-      />
-    ),
-    [albumSize, onAlbumPress, onAlbumLong, selecting, selected]
-  );
-  const renderArtist = useCallback(({ item }) => <ArtistRow group={item} onPress={openArtist} />, [openArtist]);
 
   const openMix = useCallback((m) => setOpenGroup({ type: 'mix', key: m.key }), []);
   const renderMix = useCallback(({ item }) => <MixTile mix={item} size={albumSize} onPress={openMix} />, [albumSize, openMix]);
-
-  function selectAllAlbums() {
-    const all = {};
-    visibleAlbums.forEach((g) => {
-      all[g.key] = true;
-    });
-    setSelected(all);
-  }
 
   // ---------- Screens ----------
   const barStyle = t.isDark ? 'light-content' : 'dark-content';
@@ -995,7 +1060,9 @@ function MusicApp({ settings, updateSettings }) {
   let emptyText = 'Nothing matches your search.';
   if (songs.length === 0) emptyText = 'No songs found yet.';
   else if (tab === 'favs' && query.trim() === '') emptyText = 'No favorites yet. Tap the heart on a song.';
-  else if (tab === 'albums' && query.trim() === '') emptyText = 'No albums to show. Hidden ones can be shown again in Settings.';
+
+  const tabItems = picking ? TABS.filter((x) => x.key === 'songs' || x.key === 'favs') : TABS;
+  const pickBarH = insets.top + 56;
 
   const emptyBlock = (
     <View style={s.emptyWrap}>
@@ -1052,9 +1119,15 @@ function MusicApp({ settings, updateSettings }) {
         ) : null}
       </View>
 
-      <TabBar items={TABS} value={tab} onChange={setTab} />
+      <TabBar items={tabItems} value={tab} onChange={setTab} />
 
-      {tab === 'songs' || tab === 'favs' ? (
+      {picking && (tab === 'songs' || tab === 'favs') ? (
+        <Text style={[s.noteText, { marginTop: 10 }]}>
+          Tap songs to pick them. You can search any time, the songs you picked stay picked.
+        </Text>
+      ) : null}
+
+      {(tab === 'songs' || tab === 'favs') && !picking ? (
         <View style={s.actionRow}>
           <TouchableOpacity style={{ flex: 1 }} onPress={() => playList(songList, false)} activeOpacity={0.8}>
             <LinearGradient
@@ -1078,13 +1151,9 @@ function MusicApp({ settings, updateSettings }) {
         </View>
       ) : null}
 
-      {tab === 'albums' ? (
+      {tab === 'playlists' ? (
         <View style={s.actionRow}>
-          <TouchableOpacity
-            style={{ flex: 1 }}
-            onPress={() => setAlbumEditor({ id: null, name: '', songIds: [] })}
-            activeOpacity={0.8}
-          >
+          <TouchableOpacity style={{ flex: 1 }} onPress={() => startNewPlaylist([])} activeOpacity={0.8}>
             <LinearGradient
               colors={[t.accent, t.accent2]}
               start={{ x: 0, y: 0 }}
@@ -1092,12 +1161,11 @@ function MusicApp({ settings, updateSettings }) {
               style={s.actionButton}
             >
               <Ionicons name="add" size={20} color={t.onAccent} />
-              <Text style={s.actionTextWhite}>New album</Text>
+              <Text style={s.actionTextWhite}>New playlist</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>
       ) : null}
-      {tab === 'albums' ? <Text style={s.noteText}>Long-press an album to select it, then hide it.</Text> : null}
 
       {tab === 'foryou' ? (
         <ForYouHeader status={ForYouEnrich.getEnrichStatus()} count={mixes.length} onRefresh={refreshMixes} />
@@ -1111,6 +1179,14 @@ function MusicApp({ settings, updateSettings }) {
     <View style={s.emptyWrap}>
       <Text style={s.centerText}>
         {query.trim() !== '' ? 'Nothing matches your search.' : 'Your playlists will appear here once your songs are loaded.'}
+      </Text>
+    </View>
+  );
+
+  const playlistEmpty = (
+    <View style={s.emptyWrap}>
+      <Text style={s.centerText}>
+        {query.trim() !== '' ? 'Nothing matches your search.' : 'No playlists yet. Tap "New playlist" to make one.'}
       </Text>
     </View>
   );
@@ -1149,7 +1225,7 @@ function MusicApp({ settings, updateSettings }) {
         onRefresh={loadSongs}
         onScroll={onListScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={{ paddingBottom: listBottom }}
+        contentContainerStyle={{ paddingBottom: listBottom + (picking ? 76 : 0) }}
         ListHeaderComponent={header}
         ListEmptyComponent={emptyBlock}
       />
@@ -1180,15 +1256,14 @@ function MusicApp({ settings, updateSettings }) {
         ListEmptyComponent={forYouEmpty}
       />
     );
-  } else if (tab === 'albums') {
+  } else {
     body = (
       <FlatList
         ref={listRef}
-        key="albums"
-        data={visibleAlbums}
+        key="playlists"
+        data={visiblePlaylists}
         keyExtractor={(item) => item.key}
-        renderItem={renderAlbum}
-        extraData={selected}
+        renderItem={renderPlaylist}
         numColumns={2}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -1202,28 +1277,7 @@ function MusicApp({ settings, updateSettings }) {
         scrollEventThrottle={16}
         contentContainerStyle={{ paddingBottom: listBottom }}
         ListHeaderComponent={header}
-        ListEmptyComponent={emptyBlock}
-      />
-    );
-  } else {
-    body = (
-      <FlatList
-        ref={listRef}
-        key="artists"
-        data={visibleArtists}
-        keyExtractor={(item) => item.key}
-        renderItem={renderArtist}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        onScrollBeginDrag={dismissSearch}
-        initialNumToRender={16}
-        windowSize={5}
-        removeClippedSubviews
-        onScroll={onListScroll}
-        scrollEventThrottle={16}
-        contentContainerStyle={{ paddingBottom: listBottom }}
-        ListHeaderComponent={header}
-        ListEmptyComponent={emptyBlock}
+        ListEmptyComponent={playlistEmpty}
       />
     );
   }
@@ -1241,8 +1295,8 @@ function MusicApp({ settings, updateSettings }) {
           position: 'absolute',
           left: 0,
           right: 0,
-          top: 0,
-          paddingTop: insets.top + 8,
+          top: picking ? pickBarH : 0,
+          paddingTop: picking ? 6 : insets.top + 8,
           paddingBottom: 8,
           backgroundColor: t.bg,
           elevation: 6,
@@ -1276,58 +1330,28 @@ function MusicApp({ settings, updateSettings }) {
             </TouchableOpacity>
           ) : null}
         </View>
-        <TabBar items={TABS} value={tab} onChange={setTab} />
+        <TabBar items={tabItems} value={tab} onChange={setTab} />
       </Animated.View>
 
       {/* Slide bar on the right edge */}
       <FastScroll ref={fastRef} top={insets.top + 12} bottom={listBottom} onJump={jumpTo} />
 
-      {/* Bar shown while selecting albums */}
-      {selecting && tab === 'albums' ? (
-        <View
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            right: 0,
-            paddingTop: insets.top + 8,
-            paddingBottom: 10,
-            paddingHorizontal: 12,
-            backgroundColor: t.card,
-            flexDirection: 'row',
-            alignItems: 'center',
-            zIndex: 20,
-            elevation: 20,
-          }}
-        >
-          <TouchableOpacity style={s.headerBtn} onPress={cancelSelect}>
-            <Ionicons name="close" size={22} color={t.text} />
-          </TouchableOpacity>
-          <Text style={{ flex: 1, color: t.text, fontSize: 16, fontWeight: '800', marginLeft: 12 }}>
-            {Object.keys(selected).length + ' selected'}
-          </Text>
-          <TouchableOpacity onPress={selectAllAlbums} style={{ paddingHorizontal: 12, height: 38, justifyContent: 'center' }}>
-            <Text style={{ color: t.accent, fontSize: 14, fontWeight: '800' }}>All</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={hideSelected}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 6,
-              paddingHorizontal: 16,
-              height: 38,
-              borderRadius: 19,
-              backgroundColor: t.accent,
-            }}
-          >
-            <Ionicons name="eye-off" size={18} color={t.onAccent} />
-            <Text style={{ color: t.onAccent, fontSize: 14, fontWeight: '800' }}>Hide</Text>
-          </TouchableOpacity>
-        </View>
+      {/* Shown while you pick songs for a playlist */}
+      {picking ? (
+        <PickBar
+          top={pickBarH}
+          title={picking.mode === 'new' ? picking.name || 'New playlist' : 'Edit songs'}
+          count={picked.length}
+          canDone={picking.mode === 'edit' || picked.length > 0}
+          doneLabel={picking.mode === 'new' ? 'Create' : 'Done'}
+          onCancel={cancelPicking}
+          onAll={pickAllVisible}
+          onDone={finishPicking}
+        />
       ) : null}
+      {picking ? <PickTray bottom={insets.bottom + (current ? 80 : 12)} songs={pickedSongs} onRemove={togglePick} /> : null}
 
-      {/* Album / artist page */}
+      {/* Playlist / For You page */}
       {openedGroup ? (
         <View style={[s.overlay, { paddingTop: insets.top + 8 }]}>
           <View style={s.overlayTop}>
@@ -1335,21 +1359,21 @@ function MusicApp({ settings, updateSettings }) {
               <Ionicons name="chevron-back" size={24} color={t.text} />
             </TouchableOpacity>
             <View style={{ flex: 1 }} />
-            {openedGroup.custom ? (
+            {openedGroup.playlist ? (
               <>
                 <TouchableOpacity
                   style={s.headerBtn}
-                  onPress={() =>
-                    setAlbumEditor({
-                      id: openedGroup.id,
-                      name: openedGroup.title,
-                      songIds: openedGroup.songs.map((x) => x.id),
-                    })
-                  }
+                  onPress={() => beginPicking({ mode: 'edit', id: openedGroup.id, name: openedGroup.title, cover: openedGroup.cover }, openedGroup.songs.map((x) => x.id))}
+                >
+                  <Ionicons name="musical-notes" size={20} color={t.text} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={s.headerBtn}
+                  onPress={() => setPlaylistEditor({ id: openedGroup.id, name: openedGroup.title, cover: openedGroup.cover || '', preIds: [] })}
                 >
                   <Ionicons name="create-outline" size={22} color={t.text} />
                 </TouchableOpacity>
-                <TouchableOpacity style={s.headerBtn} onPress={() => deleteCustomAlbum(openedGroup.id)}>
+                <TouchableOpacity style={s.headerBtn} onPress={() => deletePlaylist(openedGroup.id)}>
                   <Ionicons name="trash-outline" size={22} color="#F87171" />
                 </TouchableOpacity>
               </>
@@ -1363,13 +1387,20 @@ function MusicApp({ settings, updateSettings }) {
             getItemLayout={(data, index) => ({ length: ROW_H, offset: ROW_H * index, index })}
             windowSize={5}
             contentContainerStyle={{ paddingBottom: listBottom }}
+            ListEmptyComponent={
+              openedGroup.playlist ? (
+                <Text style={[s.centerText, { marginTop: 24, paddingHorizontal: 32 }]}>
+                  This playlist is empty. Tap the music note at the top to add songs.
+                </Text>
+              ) : null
+            }
             ListHeaderComponent={
               <View style={s.groupHead}>
-                <Art
-                  song={openedGroup.songs[0]}
-                  size={Math.min(width * 0.55, 240)}
-                  radius={openGroup && openGroup.type === 'artist' ? 999 : 20}
-                />
+                {openedGroup.playlist ? (
+                  <PlaylistCover playlist={openedGroup} songs={openedGroup.songs} size={Math.min(width * 0.55, 240)} radius={20} />
+                ) : (
+                  <Art song={openedGroup.songs[0]} size={Math.min(width * 0.55, 240)} radius={20} />
+                )}
                 <Text style={s.groupHeadTitle} numberOfLines={2}>
                   {openedGroup.title}
                 </Text>
@@ -1427,7 +1458,7 @@ function MusicApp({ settings, updateSettings }) {
           progress={progress}
           currentTime={status.currentTime}
           duration={duration}
-          hidden={playerOpen || selecting}
+          hidden={playerOpen || !!picking}
           onOpen={() => setPlayerOpen(true)}
           onPrev={() => goPrev(false)}
           onSwipePrev={() => goPrev(true)}
@@ -1473,13 +1504,46 @@ function MusicApp({ settings, updateSettings }) {
         onChange={onEditChange}
       />
 
-      <AlbumEditor
-        visible={!!albumEditor}
-        album={albumEditor}
-        songs={sorted}
-        onClose={() => setAlbumEditor(null)}
-        onSave={saveAlbum}
+      <PlaylistEditor
+        visible={!!playlistEditor}
+        playlist={playlistEditor}
+        songs={playlistEditor && playlistEditor.id ? (playlistGroups.find((g) => g.id === playlistEditor.id) || { songs: [] }).songs : []}
+        onClose={() => setPlaylistEditor(null)}
+        onSubmit={onEditorSubmit}
       />
+
+      {/* Long press on a cover: blurred screen, the cover grows, Share / Delete / Add to playlist on its side */}
+      {songMenu ? (
+        <SongMenu
+          song={songMenu.song}
+          rect={songMenu.rect}
+          onClose={() => setSongMenu(null)}
+          onShare={() => {
+            const sg = songMenu.song;
+            SongTools.shareSong(sg).then((ok) => {
+              if (!ok) showToast('Could not share this song');
+            });
+          }}
+          onDelete={() => confirmDeleteSong(songMenu.song)}
+          onAdd={() => setAddTo(songMenu.song)}
+        />
+      ) : null}
+
+      <AddToPlaylistSheet
+        visible={!!addTo}
+        song={addTo}
+        playlists={playlists}
+        songsById={songsById}
+        onClose={() => setAddTo(null)}
+        onPick={(pl) => addSongToPlaylist(pl, addTo)}
+        onNew={() => {
+          const sg = addTo;
+          setAddTo(null);
+          if (sg) startNewPlaylist([sg.id]);
+        }}
+      />
+
+      <Toast key={toast.n} text={toast.text} bottom={insets.bottom + (current ? 96 : 24) + (picking ? 72 : 0)} />
 
       {/* Settings: a full screen of its own, only exists while it is open */}
       {sheetOpen ? (
@@ -1490,8 +1554,6 @@ function MusicApp({ settings, updateSettings }) {
           onChange={updateSettings}
           info={{ ...Lib.getDiagnostics(), ...Collections.getStorageInfo(), songCount: songs.length, withDetails }}
           onRescan={rescan}
-          hiddenAlbums={hiddenList}
-          onUnhide={unhideAlbum}
           songs={songs}
           sizes={sizes}
         />
