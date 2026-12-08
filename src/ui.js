@@ -106,17 +106,21 @@ export function Art({ song, size, radius = 12 }) {
   );
 }
 
-// ---------- Round tick shown on songs while you pick songs for a playlist ----------
-export function PickMark({ on, style }) {
+// ---------- Round mark shown on songs while you pick songs for a playlist ----------
+// n = 0: not picked (empty circle). n = 1, 2, 3...: the order in which the song was picked (shown as a number).
+export function PickMark({ n, style }) {
   const { t } = useTheme();
+  const on = n > 0;
+  const fs = n < 100 ? 13 : n < 1000 ? 11 : 9;
   return (
     <View
       pointerEvents="none"
       style={[
         {
-          width: 26,
+          minWidth: 26,
           height: 26,
           borderRadius: 13,
+          paddingHorizontal: 3,
           alignItems: 'center',
           justifyContent: 'center',
           backgroundColor: on ? t.accent : 'rgba(0,0,0,0.45)',
@@ -126,13 +130,13 @@ export function PickMark({ on, style }) {
         style,
       ]}
     >
-      {on ? <Ionicons name="checkmark" size={16} color={t.onAccent} /> : null}
+      {on ? <Text style={{ color: t.onAccent, fontSize: fs, fontWeight: '800' }}>{n}</Text> : null}
     </View>
   );
 }
 
 // ---------- List view row ----------
-// pick: undefined = normal row. true / false = the row is in "pick songs" mode (ticked or not).
+// pick: undefined = normal row. 0 = in "pick songs" mode, not picked. 1, 2, 3... = picked (the number is the pick order).
 export const SongRow = React.memo(function SongRow({ song, index, active, onPress, onLongPress, fav, onFav, pick }) {
   const { t, s } = useTheme();
   const sub = (song.artist || 'Unknown artist') + (song.album ? '  •  ' + song.album : '');
@@ -143,7 +147,7 @@ export const SongRow = React.memo(function SongRow({ song, index, active, onPres
       onPress={() => onPress(index)}
       onLongPress={onLongPress ? () => onLongPress(index) : undefined}
     >
-      {pick !== undefined ? <PickMark on={pick} style={{ marginRight: 12 }} /> : null}
+      {pick !== undefined ? <PickMark n={pick} style={{ marginRight: 12 }} /> : null}
       <Art song={song} size={54} radius={12} />
       <View style={s.rowText}>
         <Text style={[s.rowTitle, active && { color: t.accent }]} numberOfLines={1}>
@@ -186,7 +190,7 @@ export const SongRow = React.memo(function SongRow({ song, index, active, onPres
 
 // ---------- Grid view tile (big cover, name at the very bottom, one line) ----------
 // A long press hands over where the tile is on the screen, so the song menu can lift this very cover.
-// pick: undefined = normal tile. true / false = the tile is in "pick songs" mode (ticked or not).
+// pick: undefined = normal tile. 0 = in "pick songs" mode, not picked. 1, 2, 3... = picked (the number is the pick order).
 export const SongTile = React.memo(function SongTile({ song, index, active, onPress, onLongPress, size, pick }) {
   const { t, s } = useTheme();
   const spot = useRef(null);
@@ -214,9 +218,11 @@ export const SongTile = React.memo(function SongTile({ song, index, active, onPr
           {song.title}
         </Text>
       </LinearGradient>
-      <View style={s.badge}>
-        <Text style={s.badgeText}>{formatTime(song.duration)}</Text>
-      </View>
+      {pick === undefined ? (
+        <View style={s.badge}>
+          <Text style={s.badgeText}>{formatTime(song.duration)}</Text>
+        </View>
+      ) : null}
       {song.versions && song.versions.length > 1 ? (
         <View
           style={{
@@ -237,7 +243,7 @@ export const SongTile = React.memo(function SongTile({ song, index, active, onPr
       ) : null}
       {active ? <View pointerEvents="none" style={[s.tileActive, { borderColor: t.accent }]} /> : null}
       {pick ? <View pointerEvents="none" style={[s.tileActive, { borderColor: t.accent, backgroundColor: t.accent + '33' }]} /> : null}
-      {pick !== undefined ? <PickMark on={pick} style={{ position: 'absolute', top: 6, right: 6 }} /> : null}
+      {pick !== undefined ? <PickMark n={pick} style={{ position: 'absolute', top: 6, right: 6 }} /> : null}
     </TouchableOpacity>
   );
 });
