@@ -101,7 +101,7 @@ async function removeKey(key) {
 }
 
 export const DEFAULT_SETTINGS = {
-  theme: 'dark',
+  theme: 'black', // what a fresh install starts with (pure black). Anyone who already picked a theme keeps their own.
   view: 'grid3', // list | grid3 | grid4
   sort: 'newest',
   dir: 'asc',
