@@ -31,8 +31,7 @@ import { CoverShow, CoverSheet, useCovers, usePin } from './CoverShow';
 import { fetchLyrics, fetchDetails } from './library';
 import { formatTime, parseLyrics, lyricIndexAt } from './utils';
 import * as Engine from './audioEngine';
-import { GlowBackground, GLOW_DEFAULT, loadGlow, saveGlow } from './PlayerGlow';
-import GlowSheet from './GlowSheet';
+import { GlowBackground, GLOW_DEFAULT, GLOW_STYLES, GLOW_COLORS, loadGlow, saveGlow } from './PlayerGlow';
 
 let FS = null;
 try {
@@ -230,7 +229,6 @@ export default function NowPlaying({
   const [eset, setEset] = useState(() => Engine.getEightSettings());
   const [glow, setGlow] = useState(GLOW_DEFAULT); // the glowing background (style and color)
   const [glowPanel, setGlowPanel] = useState(false);
-  const glowSheet = useRef(null); // lets the back button close the glow sheet with its slide-down animation
   const [heavy, setHeavy] = useState(false); // true once the opening animation is done: now the heavy parts may load
   const glowRef = useRef(GLOW_DEFAULT);
 
@@ -662,10 +660,7 @@ export default function NowPlaying({
         if (lyrFull) setLyrFull(false);
         else if (coverPanel) setCoverPanel(false);
         else if (verPanel) setVerPanel(false);
-        else if (glowPanel) {
-          if (glowSheet.current) glowSheet.current.close();
-          else setGlowPanel(false);
-        }
+        else if (glowPanel) setGlowPanel(false);
         else if (eightPanel) setEightPanel(false);
         else requestClose();
       }}
@@ -1100,8 +1095,91 @@ export default function NowPlaying({
           </View>
         ) : null}
 
-        {/* Background glow sheet: slides up from the bottom, pull it down (or tap outside) to close it */}
-        {glowPanel ? <GlowSheet ref={glowSheet} glow={glow} onChange={changeGlow} onClose={() => setGlowPanel(false)} /> : null}
+        {/* Background glow settings sheet */}
+        {glowPanel ? (
+          <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, justifyContent: 'flex-end' }}>
+            <TouchableOpacity
+              activeOpacity={1}
+              onPress={() => setGlowPanel(false)}
+              style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.3)' }}
+            />
+            <View
+              style={{
+                backgroundColor: t.card,
+                borderTopLeftRadius: 26,
+                borderTopRightRadius: 26,
+                paddingHorizontal: 20,
+                paddingTop: 14,
+                paddingBottom: insets.bottom + 18,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={{ color: t.text, fontSize: 18, fontWeight: '800' }}>Background glow</Text>
+                <TouchableOpacity onPress={() => setGlowPanel(false)} style={{ padding: 6 }}>
+                  <Ionicons name="close" size={24} color={t.muted} />
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView style={{ maxHeight: height * 0.7 }} showsVerticalScrollIndicator={false}>
+                <Text style={{ color: t.text, fontSize: 14, fontWeight: '700', marginTop: 14 }}>Style</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 8, gap: 8 }}>
+                  {GLOW_STYLES.map((g) => {
+                    const on = glow.style === g.key;
+                    return (
+                      <TouchableOpacity
+                        key={g.key}
+                        onPress={() => changeGlow({ style: g.key })}
+                        activeOpacity={0.8}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          paddingHorizontal: 14,
+                          paddingVertical: 10,
+                          borderRadius: 14,
+                          borderWidth: 1,
+                          borderColor: on ? t.accent : t.track,
+                          backgroundColor: on ? t.accent : 'transparent',
+                        }}
+                      >
+                        <Ionicons name={g.icon} size={15} color={on ? t.onAccent : t.muted} />
+                        <Text style={{ marginLeft: 5, fontSize: 13, fontWeight: '800', color: on ? t.onAccent : t.muted }}>{g.label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Text style={{ color: t.text, fontSize: 14, fontWeight: '700', marginTop: 16 }}>Color</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 10, gap: 12 }}>
+                  {GLOW_COLORS.map((c) => {
+                    const on = glow.color === c.key;
+                    const wide = c.key === 'cover';
+                    return (
+                      <TouchableOpacity
+                        key={c.key}
+                        onPress={() => changeGlow({ color: c.key })}
+                        activeOpacity={0.8}
+                        style={{
+                          width: wide ? 150 : 38,
+                          height: 38,
+                          borderRadius: 19,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: c.swatch || t.accent,
+                          borderWidth: on ? 3 : 1,
+                          borderColor: on ? '#FFFFFF' : 'rgba(255,255,255,0.25)',
+                        }}
+                      >
+                        {c.icon ? <Ionicons name={c.icon} size={18} color="#FFFFFF" /> : null}
+                        {wide ? <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13, marginLeft: 6 }}>{c.label}</Text> : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            </View>
+          </View>
+        ) : null}
 
         {/* 8D settings sheet */}
         {eightPanel ? (
