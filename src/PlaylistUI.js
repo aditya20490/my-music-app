@@ -341,17 +341,19 @@ export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
   const bottomLimit = height - insets.bottom - 14 - bigH;
   const grownTop = Math.max(topLimit, Math.min(rect.y - pad, bottomLimit));
   const ty = grownTop + pad;
-
-  // The cover and the options box are one pair, and the pair always sits exactly in the middle of the screen
-  // (never stuck to the left or right edge, never cut off). A tile from the left half keeps the options on its right,
-  // a tile from the right half keeps them on its left.
-  const panelW = Math.min(PANEL_W, width - edge * 2 - gap - bigH);
-  const pairW = bigH + gap + panelW;
-  const pairX = Math.round((width - pairW) / 2); // left edge of the pair
-  const side = rect.x + size / 2 < width / 2 ? 'right' : 'left';
-  const coverX = side === 'right' ? pairX : pairX + panelW + gap; // where the grown cover's left edge lands
-  const tx = coverX + pad; // the same spot, for the cover before it grows
-  const panelX = side === 'right' ? pairX + bigH + gap : pairX;
+  let tx = rect.x;
+  let side = 'right';
+  const roomRight = width - edge - (rect.x + size + pad + gap);
+  const roomLeft = rect.x - pad - gap - edge;
+  if (roomRight >= PANEL_W) side = 'right';
+  else if (roomLeft >= PANEL_W) side = 'left';
+  else {
+    // no room on either side (middle column): the cover slides to the left edge to make room
+    tx = 16 + pad;
+    side = 'right';
+  }
+  const panelW = Math.min(PANEL_W, side === 'right' ? width - edge - (tx + size + pad + gap) : PANEL_W);
+  const panelX = side === 'right' ? tx + size + pad + gap : rect.x - pad - gap - panelW;
   const panelY = grownTop;
 
   const moveX = tx - rect.x;
