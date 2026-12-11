@@ -46,8 +46,10 @@ import {
   SongMenu,
   PickBar,
   PickTray,
+  MoveBar,
   Toast,
   deletePlaylistCover,
+  PLAYLIST_DESC_MAX,
 } from './src/PlaylistUI';
 import * as SongTools from './src/songTools';
 import { clearEdit } from './src/edits';
@@ -120,7 +122,7 @@ function shuffleList(list, firstId) {
 function MusicApp({ settings, updateSettings }) {
   const { t, s } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
 
   const [permission, setPermission] = useState('checking'); // checking | granted | denied
   const [loading, setLoading] = useState(false);
@@ -137,7 +139,7 @@ function MusicApp({ settings, updateSettings }) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editSong, setEditSong] = useState(null);
   const [favs, setFavs] = useState(() => new Set()); // favorite song ids (saved inside the app only)
-  const [playlists, setPlaylists] = useState([]); // your playlists: [{ id, name, cover, songIds }] (saved inside the app only)
+  const [playlists, setPlaylists] = useState([]); // your playlists: [{ id, name, cover, desc, songIds }] (saved inside the app only)
   const [playlistEditor, setPlaylistEditor] = useState(null); // null, or { id, name, cover, preIds } (name + cover photo screen)
   const [picking, setPicking] = useState(null); // null, or { mode: 'new' | 'edit', id, name, cover }: choosing songs on the home screen
   const [picked, setPicked] = useState([]); // the song ids picked so far (kept while you search)
@@ -145,6 +147,11 @@ function MusicApp({ settings, updateSettings }) {
   const [addTo, setAddTo] = useState(null); // null, or the song that is being added to a playlist
   const [toast, setToast] = useState({ text: '', n: 0 });
   const [plMenu, setPlMenu] = useState(false); // the three-dot menu on a playlist page
+  const [moveId, setMoveId] = useState(null); // null, or the id of the song being moved inside the open playlist
+  const groupListRef = useRef(null); // the song list of the open playlist page
+  const groupScrollY = useRef(0); // how far that list is scrolled
+  const groupHeadH = useRef(0); // height of the cover / title block above the songs
+  const songsByIdRef = useRef({}); // always the latest songsById (for the move buttons that repeat while held)
   const [forYouStamp, setForYouStamp] = useState(0); // changes each time the For You tab is opened, so the playlists are rebuilt then
   const [refreshNo, setRefreshNo] = useState(0); // the Refresh button mixes the playlists again
   const [enrichTick, setEnrichTick] = useState(0); // lets the page show the online learning progress
@@ -247,6 +254,7 @@ function MusicApp({ settings, updateSettings }) {
   );
   useEffect(() => {
     setPlMenu(false);
+    setMoveId(null);
   }, [openGroup]);
 
   // ---------- Start up ----------
@@ -330,6 +338,10 @@ function MusicApp({ settings, updateSettings }) {
         }
         return true;
       }
+      if (moveId) {
+        setMoveId(null); // first the "move a song" bar closes, then the playlist
+        return true;
+      }
       if (openGroup) {
         setOpenGroup(null);
         return true;
@@ -342,7 +354,7 @@ function MusicApp({ settings, updateSettings }) {
       return false;
     });
     return () => sub.remove();
-  }, [openGroup, picking, sheetOpen, query, dismissSearch]);
+  }, [openGroup, picking, sheetOpen, query, dismissSearch, moveId]);
 
   async function ensurePermission() {
     try {
@@ -449,6 +461,7 @@ function MusicApp({ settings, updateSettings }) {
         title: p.name,
         sub: '',
         cover: p.cover,
+        desc: p.desc || '',
         playlist: true,
         songs: p.songIds.map((id) => songsById[id]).filter(Boolean),
       })),
@@ -461,6 +474,48 @@ function MusicApp({ settings, updateSettings }) {
     playlistsRef.current = next;
     setPlaylists(next);
     Collections.savePlaylists(next);
+  }
+
+  songsByIdRef.current = songsById;
+
+  // Moves one song inside a playlist. to = the place it should get (1 = first). Saved at once.
+  // Only the songs you can see count for the places; songs that are gone from the phone keep their spot at the end.
+  function movePlaylistSong(plId, songId, to) {
+    const pl = playlistsRef.current.find((p) => p.id === plId);
+    if (!pl) return;
+    const byId = songsByIdRef.current;
+    const visible = pl.songIds.filter((id) => byId[id]);
+    const from = visible.indexOf(songId);
+    if (from < 0) return;
+    const target = Math.max(0, Math.min(visible.length - 1, Math.round(to) - 1));
+    if (target === from) return;
+    const next = visible.slice();
+    next.splice(from, 1);
+    next.splice(target, 0, songId);
+    const hidden = pl.songIds.filter((id) => !byId[id]);
+    commitPlaylists((list) => list.map((p) => (p.id === plId ? { ...p, songIds: [...next, ...hidden] } : p)));
+    keepRowInView(target);
+  }
+
+  // One place up (delta -1) or down (+1), worked out from the saved order each time, so holding the button stays correct
+  function nudgePlaylistSong(plId, songId, delta) {
+    const pl = playlistsRef.current.find((p) => p.id === plId);
+    if (!pl) return;
+    const byId = songsByIdRef.current;
+    const from = pl.songIds.filter((id) => byId[id]).indexOf(songId);
+    if (from < 0) return;
+    movePlaylistSong(plId, songId, from + 1 + delta);
+  }
+
+  // After a move: scroll only when the moved row would be hidden (behind the top edge or the move bar)
+  function keepRowInView(index) {
+    const list = groupListRef.current;
+    if (!list || typeof list.scrollToOffset !== 'function') return;
+    const rowTop = groupHeadH.current + ROW_H * index;
+    const viewH = height - insets.top - 56 - 150; // the list area without the top bar and the move bar
+    const y = groupScrollY.current;
+    if (rowTop < y) list.scrollToOffset({ offset: Math.max(0, rowTop - ROW_H), animated: true });
+    else if (rowTop + ROW_H > y + viewH) list.scrollToOffset({ offset: rowTop + ROW_H * 2 - viewH, animated: true });
   }
 
   function showToast(text) {
@@ -479,7 +534,7 @@ function MusicApp({ settings, updateSettings }) {
 
   // Step 1 of a new playlist: the name and the cover photo
   function startNewPlaylist(preIds) {
-    setPlaylistEditor({ id: null, name: '', cover: '', preIds: preIds || [] });
+    setPlaylistEditor({ id: null, name: '', cover: '', desc: '', preIds: preIds || [] });
   }
 
   // Step 2: you are taken to the home screen to pick the songs (the songs in preIds are already ticked)
@@ -497,9 +552,9 @@ function MusicApp({ settings, updateSettings }) {
     if (r.id) {
       const old = playlistsRef.current.find((p) => p.id === r.id);
       if (old && old.cover && old.cover !== r.cover) deletePlaylistCover(old.cover);
-      commitPlaylists((list) => list.map((p) => (p.id === r.id ? { ...p, name: r.name, cover: r.cover } : p)));
+      commitPlaylists((list) => list.map((p) => (p.id === r.id ? { ...p, name: r.name, cover: r.cover, desc: r.desc || '' } : p)));
     } else {
-      beginPicking({ mode: 'new', id: null, name: r.name, cover: r.cover }, editor ? editor.preIds : []);
+      beginPicking({ mode: 'new', id: null, name: r.name, cover: r.cover, desc: r.desc || '' }, editor ? editor.preIds : []);
     }
   }
 
@@ -533,7 +588,7 @@ function MusicApp({ settings, updateSettings }) {
     if (!p) return;
     if (p.mode === 'new') {
       if (picked.length === 0) return;
-      const pl = { id: 'p' + Date.now(), name: p.name, cover: p.cover || '', songIds: picked };
+      const pl = { id: 'p' + Date.now(), name: p.name, cover: p.cover || '', desc: p.desc || '', songIds: picked };
       commitPlaylists((list) => [...list, pl]);
       setPicking(null);
       setPicked([]);
@@ -714,6 +769,15 @@ function MusicApp({ settings, updateSettings }) {
     return playlistGroups.find((g) => g.key === openGroup.key) || null;
   }, [openGroup, playlistGroups, mixes]);
 
+  // The place (1, 2, 3...) of the song that is being moved, 0 when there is none
+  const movePos = useMemo(() => {
+    if (!moveId || !openedGroup || !openedGroup.playlist) return 0;
+    return openedGroup.songs.findIndex((x) => x.id === moveId) + 1;
+  }, [moveId, openedGroup]);
+  useEffect(() => {
+    if (moveId && movePos === 0) setMoveId(null); // the song is gone (or the playlist closed): leave the move mode
+  }, [moveId, movePos]);
+
   const refreshMixes = useCallback(() => {
     setRefreshNo(ForYouStore.bumpRefresh());
     setForYouStamp(Date.now());
@@ -776,12 +840,18 @@ function MusicApp({ settings, updateSettings }) {
   const onGroupSongPress = useCallback(
     (index) => {
       if (!openedGroup) return;
+      if (moveId) {
+        // while a song is being moved, a tap picks which song to move (a tap on the same one finishes)
+        const sg = openedGroup.songs[index];
+        if (sg) setMoveId(sg.id === moveId ? null : sg.id);
+        return;
+      }
       originalRef.current = openedGroup.songs;
       if (settings.shuffle) updateSettings({ shuffle: false });
       playAt(openedGroup.songs, index);
       setPlayerOpen(true);
     },
-    [openedGroup, playAt, settings.shuffle, updateSettings]
+    [openedGroup, playAt, settings.shuffle, updateSettings, moveId]
   );
 
   // Long press on a cover in the grid: the screen blurs, the cover grows a little and the song menu appears on its side.
@@ -799,10 +869,14 @@ function MusicApp({ settings, updateSettings }) {
     [songList, picking]
   );
 
+  // Long press on a song inside a playlist you made: the song gets selected and can be moved to another place.
+  // (On the For You playlists, which you cannot rearrange, it still opens the song editor.)
   const onGroupSongLong = useCallback(
     (index, rect, pressed) => {
       const sg = pressed || (openedGroup ? openedGroup.songs[index] : null);
-      if (sg) setEditSong(sg);
+      if (!sg) return;
+      if (openedGroup && openedGroup.playlist) setMoveId(sg.id);
+      else setEditSong(sg);
     },
     [openedGroup]
   );
@@ -1018,8 +1092,11 @@ function MusicApp({ settings, updateSettings }) {
   const tileSize = Math.floor((width - GRID_GAP * (columns - 1)) / columns);
   const albumSize = Math.floor((width - PAD * 2 - GAP) / 2);
   const listBottom = (current && !picking ? 96 : 24) + insets.bottom;
+  const descCover = Math.round(Math.min(width * 0.4, 170)); // cover size on a playlist page that has a description
+  const DESC_LINE = 20; // line height of that description
 
   const listExtra = useMemo(() => ({ currentId, favs, picking: !!picking, pickIndex }), [currentId, favs, picking, pickIndex]);
+  const groupExtra = useMemo(() => ({ ...listExtra, moveId }), [listExtra, moveId]);
 
   const renderSong = useCallback(
     ({ item, index }) =>
@@ -1058,9 +1135,13 @@ function MusicApp({ settings, updateSettings }) {
         onLongPress={onGroupSongLong}
         fav={favs.has(item.id)}
         onFav={toggleFav}
+        hideTime
+        delayLong={openedGroup && openedGroup.playlist ? 250 : undefined}
+        moveNo={moveId ? index + 1 : undefined}
+        selected={!!moveId && item.id === moveId}
       />
     ),
-    [currentId, onGroupSongPress, onGroupSongLong, favs, toggleFav]
+    [currentId, onGroupSongPress, onGroupSongLong, favs, toggleFav, moveId, openedGroup]
   );
 
   const openPlaylist = useCallback((g) => setOpenGroup({ type: 'playlist', key: g.key }), []);
@@ -1415,13 +1496,19 @@ function MusicApp({ settings, updateSettings }) {
             ) : null}
           </View>
           <FlatList
+            ref={groupListRef}
             data={openedGroup.songs}
             keyExtractor={(item) => item.id}
             renderItem={renderGroupSong}
-            extraData={listExtra}
+            extraData={groupExtra}
             getItemLayout={(data, index) => ({ length: ROW_H, offset: ROW_H * index, index })}
             windowSize={5}
-            contentContainerStyle={{ paddingBottom: listBottom }}
+            onScroll={(e) => {
+              groupScrollY.current = e.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={32}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingBottom: moveId ? insets.bottom + 190 : listBottom }}
             ListEmptyComponent={
               openedGroup.playlist ? (
                 <Text style={[s.centerText, { marginTop: 24, paddingHorizontal: 32 }]}>
@@ -1430,8 +1517,26 @@ function MusicApp({ settings, updateSettings }) {
               ) : null
             }
             ListHeaderComponent={
-              <View style={s.groupHead}>
-                {openedGroup.playlist ? (
+              <View
+                style={s.groupHead}
+                onLayout={(e) => {
+                  groupHeadH.current = e.nativeEvent.layout.height;
+                }}
+              >
+                {openedGroup.playlist && openedGroup.desc ? (
+                  // With a description: the cover moves to the left and the description sits on its right.
+                  // The cover is a little smaller then, and the text is cut (...) to the height of the cover.
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', alignSelf: 'stretch' }}>
+                    <PlaylistCover playlist={openedGroup} songs={openedGroup.songs} size={descCover} radius={18} />
+                    <Text
+                      style={{ flex: 1, marginLeft: 14, color: t.muted, fontSize: 14, lineHeight: DESC_LINE, paddingTop: 2 }}
+                      numberOfLines={Math.max(2, Math.floor(descCover / DESC_LINE))}
+                      ellipsizeMode="tail"
+                    >
+                      {String(openedGroup.desc).slice(0, PLAYLIST_DESC_MAX)}
+                    </Text>
+                  </View>
+                ) : openedGroup.playlist ? (
                   <PlaylistCover playlist={openedGroup} songs={openedGroup.songs} size={Math.min(width * 0.55, 240)} radius={20} />
                 ) : (
                   <Art song={openedGroup.songs[0]} size={Math.min(width * 0.55, 240)} radius={20} />
@@ -1468,6 +1573,18 @@ function MusicApp({ settings, updateSettings }) {
               </View>
             }
           />
+          {openedGroup.playlist && moveId && movePos > 0 ? (
+            <MoveBar
+              bottom={insets.bottom + 12}
+              title={(openedGroup.songs[movePos - 1] ? openedGroup.songs[movePos - 1].title : '') || 'Move song'}
+              pos={movePos}
+              total={openedGroup.songs.length}
+              onUp={() => nudgePlaylistSong(openedGroup.id, moveId, -1)}
+              onDown={() => nudgePlaylistSong(openedGroup.id, moveId, 1)}
+              onGoTo={(n) => movePlaylistSong(openedGroup.id, moveId, n)}
+              onDone={() => setMoveId(null)}
+            />
+          ) : null}
           {openedGroup.playlist && plMenu ? (
             <>
               <TouchableOpacity
@@ -1503,9 +1620,9 @@ function MusicApp({ settings, updateSettings }) {
                   },
                   {
                     icon: 'create-outline',
-                    label: 'Edit name and cover',
+                    label: 'Edit name, cover and description',
                     color: t.text,
-                    run: () => setPlaylistEditor({ id: openedGroup.id, name: openedGroup.title, cover: openedGroup.cover || '', preIds: [] }),
+                    run: () => setPlaylistEditor({ id: openedGroup.id, name: openedGroup.title, cover: openedGroup.cover || '', desc: openedGroup.desc || '', preIds: [] }),
                   },
                   { icon: 'trash-outline', label: 'Delete playlist', color: '#F87171', run: () => deletePlaylist(openedGroup.id) },
                 ].map((it, i, arr) => (
@@ -1536,7 +1653,7 @@ function MusicApp({ settings, updateSettings }) {
       ) : null}
 
       {/* Mini player (not shown while you pick songs for a playlist) */}
-      {current && !picking ? (
+      {current && !picking && !moveId ? (
         <MiniPlayer
           song={current}
           progress={progress}
