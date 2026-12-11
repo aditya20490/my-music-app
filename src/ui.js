@@ -145,7 +145,7 @@ export const SongRow = React.memo(function SongRow({ song, index, active, onPres
       activeOpacity={0.7}
       style={[s.row, pick ? { backgroundColor: t.accent + '1F' } : null]}
       onPress={() => onPress(index)}
-      onLongPress={onLongPress ? () => onLongPress(index) : undefined}
+      onLongPress={onLongPress ? () => onLongPress(index, undefined, song) : undefined}
     >
       {pick !== undefined ? <PickMark n={pick} style={{ marginRight: 12 }} /> : null}
       <Art song={song} size={54} radius={12} />
@@ -197,10 +197,12 @@ export const SongTile = React.memo(function SongTile({ song, index, active, onPr
   const handleLong = () => {
     if (!onLongPress) return;
     const el = spot.current;
+    // The song itself travels with the press (third value). The list position (index) is only a fallback, because the
+    // list can change while the phone is still measuring the tile, and then a position would point at another song.
     if (el && typeof el.measureInWindow === 'function') {
-      el.measureInWindow((x, y, w, h) => onLongPress(index, { x, y, w, h }));
+      el.measureInWindow((x, y, w, h) => onLongPress(index, { x, y, w, h }, song));
     } else {
-      onLongPress(index);
+      onLongPress(index, undefined, song);
     }
   };
   return (
