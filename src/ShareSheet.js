@@ -3,6 +3,10 @@
 // and a row of apps at the bottom. The difference: the REAL audio file goes along, not a link.
 //  - Song card   : a picture of the song card + the audio file
 //  - Lyrics card : a picture of the lyrics card you chose + the audio file
+// The card pictures are NOT taken from the small card you see on the screen. A second, big copy of the card is drawn
+// out of sight at the real picture size (EXPORT_W pixels wide) with the ORIGINAL cover, and that copy is photographed.
+// That is why the finished picture is sharp. Every picture is saved straight into the Download folder, and everything
+// (pictures and song) goes out as a document, so nothing gets shrunk and big songs are not refused.
 //  - Cover       : the original cover picture, exactly as it is stored (full size, never shrunk) + the audio file
 // (Instagram Stories cannot take a song, so there only the picture goes.)
 import React, { useEffect, useRef, useState } from 'react';
@@ -16,6 +20,8 @@ import {
   Animated,
   Easing,
   PanResponder,
+  Image,
+  PixelRatio,
   TouchableOpacity,
   ActivityIndicator,
   StyleSheet,
@@ -29,7 +35,7 @@ import { fetchLyrics, loadArt } from './library';
 import { getCoverColors } from './coverColors';
 import { getEditCover } from './edits';
 import { extractEmbeddedArt, extractMkaCover } from './embeddedArt';
-import { shareFiles, toContentUri, fileSizeOf, copyForShare, clearShareCache } from './songTools';
+import { shareFiles, toContentUri, fileSizeOf, copyForShare, clearShareCache, saveToDownloads } from './songTools';
 
 // Turns a card into a picture file (needs the react-native-view-shot library in the build)
 let captureRef = null;
@@ -44,6 +50,25 @@ const TRACK = '#3A3A3A';
 const GAP = 16; // space between two cards
 const MAX_LINES = 8;
 const CARD_RADIUS = 20;
+const EXPORT_W = 1440; // width in real pixels of the finished card picture (song card 1440 x 2560, lyrics card 1440 x 1440)
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// waits until test() is true, or until ms have passed
+function waitFor(test, ms) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const tick = () => {
+      let ok = false;
+      try {
+        ok = !!test();
+      } catch (e) {}
+      if (ok) resolve(true);
+      else if (Date.now() - t0 > ms) resolve(false);
+      else setTimeout(tick, 60);
+    };
+    tick();
+  });
+}
 
 const SWATCH_CUSTOM = ['#7C3AED', '#DC2626', '#059669', '#2563EB', '#D97706', '#DB2777'];
 
@@ -121,19 +146,63 @@ function Bg({ bg, style, children }) {
   return <View style={[style, { backgroundColor: bg.color }]}>{children}</View>;
 }
 
+// The cover for the finished (big) card: the ORIGINAL picture straight from its file, drawn at the size it is shown at,
+// so it stays sharp. (The normal Art picture is the small copy the lists use; blown up it looks blurry.)
+// Works like Art: the whole cover is shown, and a blurred copy fills the empty space when the cover is not square.
+function HiResArt({ song, size, radius, uri, onReady }) {
+  const [wide, setWide] = useState(false);
+  if (!uri) return <Art song={song} size={size} radius={radius} />;
+  const blur = Math.max(10, Math.min(80, Math.round(size * PixelRatio.get() * 0.05)));
+  const ready = () => {
+    if (onReady) onReady();
+  };
+  return (
+    <View style={{ width: size, height: size, borderRadius: radius, overflow: 'hidden', backgroundColor: '#111111' }}>
+      {wide ? (
+        <>
+          {/* onReady is called once everything this cover needs has loaded: a square cover = when it is loaded, a
+              cover that is not square = when its blurred backdrop is loaded too */}
+          <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" resizeMethod="resize" blurRadius={blur} fadeDuration={0} onLoad={ready} onError={ready} />
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.3)' }]} />
+        </>
+      ) : null}
+      <Image
+        source={{ uri }}
+        style={{ width: size, height: size }}
+        resizeMode="contain"
+        resizeMethod="resize"
+        fadeDuration={0}
+        onLoad={(e) => {
+          const src = e && e.nativeEvent ? e.nativeEvent.source : null;
+          const notSquare = !!src && src.width > 0 && src.height > 0 && Math.abs(src.width / src.height - 1) > 0.03;
+          if (notSquare) setWide(true);
+          else ready();
+        }}
+        onError={ready}
+      />
+    </View>
+  );
+}
+
 // ---------- the three cards ----------
+// k = 1 for the card on the screen. The big hidden copy uses k = (its width / the screen card's width), so the corners
+// and gaps that are fixed numbers grow in step with everything else. coverUri = the original cover (big copy only).
 // Song card: tall (9:16). A darker panel in the middle holds the cover, the title and the artist.
-function SongCard({ song, w, h, bg }) {
+function SongCard({ song, w, h, bg, k = 1, coverUri, onReady }) {
   const pad = w * 0.04;
   const inner = w * 0.885;
   return (
-    <Bg bg={bg} style={{ width: w, height: h, borderRadius: CARD_RADIUS, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-      <View style={{ width: inner, backgroundColor: 'rgba(0,0,0,0.42)', borderRadius: 12, padding: pad }}>
-        <Art song={song} size={inner - pad * 2} radius={8} />
+    <Bg bg={bg} style={{ width: w, height: h, borderRadius: CARD_RADIUS * k, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+      <View style={{ width: inner, backgroundColor: 'rgba(0,0,0,0.42)', borderRadius: 12 * k, padding: pad }}>
+        {coverUri !== undefined ? (
+          <HiResArt song={song} size={inner - pad * 2} radius={8 * k} uri={coverUri} onReady={onReady} />
+        ) : (
+          <Art song={song} size={inner - pad * 2} radius={8} />
+        )}
         <Text style={{ color: '#FFFFFF', fontSize: w * 0.066, fontWeight: '800', marginTop: pad * 1.1 }} numberOfLines={2}>
           {song.title}
         </Text>
-        <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: w * 0.056, marginTop: 1 }} numberOfLines={2}>
+        <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: w * 0.056, marginTop: k }} numberOfLines={2}>
           {song.artist || 'Unknown artist'}
         </Text>
         <View style={{ marginTop: pad * 1.1 }}>
@@ -145,16 +214,20 @@ function SongCard({ song, w, h, bg }) {
 }
 
 // Lyrics card: square. Small cover + title on top, the picked lines big and bold, the app name at the bottom.
-function LyricsCard({ song, w, bg, text }) {
+function LyricsCard({ song, w, bg, text, k = 1, coverUri, onReady }) {
   const pad = w * 0.05;
   const n = text.length;
   const fs = w * (n < 40 ? 0.12 : n < 70 ? 0.105 : n < 100 ? 0.088 : n < 140 ? 0.074 : n < 200 ? 0.062 : 0.052);
   return (
-    <Bg bg={bg} style={{ width: w, height: w, borderRadius: CARD_RADIUS, overflow: 'hidden' }}>
+    <Bg bg={bg} style={{ width: w, height: w, borderRadius: CARD_RADIUS * k, overflow: 'hidden' }}>
       <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.22)' }]} />
       <View style={{ flex: 1, padding: pad }}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Art song={song} size={w * 0.097} radius={6} />
+          {coverUri !== undefined ? (
+            <HiResArt song={song} size={w * 0.097} radius={6 * k} uri={coverUri} onReady={onReady} />
+          ) : (
+            <Art song={song} size={w * 0.097} radius={6} />
+          )}
           <View style={{ flex: 1, marginLeft: w * 0.03 }}>
             <Text style={{ color: '#FFFFFF', fontSize: w * 0.044, fontWeight: '800' }} numberOfLines={1}>
               {song.title}
@@ -275,8 +348,13 @@ export default function ShareSheet({ song, onClose }) {
 
   const slide = useRef(new Animated.Value(H)).current;
   const scrollRef = useRef(null);
-  const songRef = useRef(null);
+  const songRef = useRef(null); // the cards on the screen (only used as a last resort)
   const lyrRef = useRef(null);
+  const songShotRef = useRef(null); // the big hidden copies that really get photographed
+  const lyrShotRef = useRef(null);
+  const coverRef = useRef({ loading: true, uri: null, size: 0 }); // always the latest cover info (for the async work below)
+  const readyRef = useRef(0); // how many big cover pictures have finished loading
+  coverRef.current = cover; // keep it current on every render
   const closing = useRef(false);
   const msgTimer = useRef(null);
   const pageRef = useRef(0);
@@ -292,6 +370,15 @@ export default function ShareSheet({ song, onClose }) {
   const padR = (W - sqW) / 2;
   const xs = [padL, padL + songW + GAP, padL + songW + GAP + sqW + GAP];
   const offsets = xs.map((x, i) => Math.round(x + widths[i] / 2 - W / 2));
+
+  // ----- the big hidden copies: EXPORT_W real pixels wide (the size in dp is that divided by the phone's pixel density) -----
+  const exW = EXPORT_W / PixelRatio.get();
+  const exSongH = (exW * 16) / 9;
+  const kSong = exW / songW;
+  const kSq = exW / sqW;
+  const onShotReady = () => {
+    readyRef.current += 1;
+  };
 
   // ----- open / close -----
   useEffect(() => {
@@ -397,20 +484,37 @@ export default function ShareSheet({ song, onClose }) {
   }
 
   // ----- sending -----
+  // Turns a card into a picture file. 1) the big hidden copy, photographed at its own size (nothing is stretched, the
+  // cover is the original). 2) only if that fails: the small card on the screen, stretched to 1080 wide (the old way).
   async function capture(which) {
     if (!captureRef) return null;
-    const ref = which === 0 ? songRef : lyrRef;
-    const w = which === 0 ? songW : sqW;
-    const h = which === 0 ? songH : sqW;
-    const outW = 1080;
-    const uri = await captureRef(ref, {
-      format: 'png',
-      quality: 1,
-      result: 'tmpfile',
-      width: outW,
-      height: Math.round((outW * h) / w),
-    });
-    return uri ? asUrl(uri) : null;
+    try {
+      // wait until the cover is known and the big cover pictures have finished loading
+      await waitFor(() => !coverRef.current.loading && readyRef.current >= (coverRef.current.uri ? 2 : 0), 6000);
+      await sleep(180); // one more moment so the picture is really painted
+      const big = await captureRef(which === 0 ? songShotRef : lyrShotRef, {
+        format: 'png',
+        quality: 1,
+        result: 'tmpfile',
+      });
+      if (big) return asUrl(big);
+    } catch (e) {}
+    try {
+      const ref = which === 0 ? songRef : lyrRef;
+      const w = which === 0 ? songW : sqW;
+      const h = which === 0 ? songH : sqW;
+      const outW = 1080;
+      const uri = await captureRef(ref, {
+        format: 'png',
+        quality: 1,
+        result: 'tmpfile',
+        width: outW,
+        height: Math.round((outW * h) / w),
+      });
+      return uri ? asUrl(uri) : null;
+    } catch (e) {
+      return null;
+    }
   }
 
   async function send(target) {
@@ -439,7 +543,12 @@ export default function ShareSheet({ song, onClose }) {
         return;
       }
       const uris = [];
-      if (file) uris.push(await toContentUri(file));
+      if (file) {
+        // The picture is saved straight into the Download folder and that copy is what gets sent.
+        // (If saving there is not possible, it is sent from the app's own folder, as before.)
+        const saved = await saveToDownloads(file);
+        uris.push(saved || (await toContentUri(file)));
+      }
       const res = await shareFiles(song, uris, { pkg: target.pkg, audio: !target.imageOnly });
       if (res.ok) {
         close();
@@ -625,6 +734,16 @@ export default function ShareSheet({ song, onClose }) {
             ) : null}
           </View>
         </Animated.View>
+      </View>
+
+      {/* The big copies of the two cards, drawn out of sight (far to the left of the screen). They are only ever photographed. */}
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: -(exW + 80), width: exW }}>
+        <View ref={songShotRef} collapsable={false} style={{ width: exW, height: exSongH }}>
+          <SongCard song={song} w={exW} h={exSongH} bg={bg} k={kSong} coverUri={cover.uri} onReady={onShotReady} />
+        </View>
+        <View ref={lyrShotRef} collapsable={false} style={{ width: exW, height: exW, marginTop: 24 }}>
+          <LyricsCard song={song} w={exW} bg={bg} text={lines === null ? '' : lyricText} k={kSq} coverUri={cover.uri} onReady={onShotReady} />
+        </View>
       </View>
 
       {picker && lines ? (
