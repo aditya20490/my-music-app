@@ -27,6 +27,7 @@ import java.io.File
 //  - shareSong: opens the phone's share sheet with the real audio file (sent as a document)
 //  - shareFiles: shares the audio file and / or pictures, as documents
 //  - saveToDownloads: saves a picture straight into the Download folder
+//  - openInChrome: opens a web page in Chrome (used by "Find pictures" for playlist covers)
 //  - blurTo: smoothly blurs (or un-blurs) everything behind the menu (Android 12 and newer; older phones just get a dim)
 class SongToolsModule(private val rc: ReactApplicationContext) : ReactContextBaseJavaModule(rc) {
   private var current = 0f
@@ -158,6 +159,30 @@ class SongToolsModule(private val rc: ReactApplicationContext) : ReactContextBas
       promise.reject("E_NOT_FOUND", "That app is not installed", e)
     } catch (e: Exception) {
       promise.reject("E_SHARE", e.message ?: "Could not share", e)
+    }
+  }
+
+  // Opens a web address in Chrome. If Chrome is not installed, the phone's normal browser opens it instead.
+  @ReactMethod
+  fun openInChrome(url: String, promise: Promise) {
+    try {
+      val page = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+      page.addCategory(Intent.CATEGORY_BROWSABLE)
+      val act = rc.currentActivity
+      val ctx: Context = act ?: rc.applicationContext
+      if (act == null) {
+        page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      try {
+        val chrome = Intent(page)
+        chrome.setPackage("com.android.chrome")
+        ctx.startActivity(chrome)
+      } catch (e: ActivityNotFoundException) {
+        ctx.startActivity(page)
+      }
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("E_OPEN", e.message ?: "Could not open the page", e)
     }
   }
 
