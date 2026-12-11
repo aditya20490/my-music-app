@@ -161,6 +161,7 @@ function MusicApp({ settings, updateSettings }) {
   const favsRef = useRef(new Set());
   const lastMixRef = useRef(null);
   const playlistsRef = useRef([]);
+  const deletingRef = useRef(false); // true while a song delete is running (so two deletes can never overlap)
 
   const player = Engine.player;
   const status = Engine.usePlayerStatus();
@@ -578,13 +579,19 @@ function MusicApp({ settings, updateSettings }) {
   }
 
   // From the long-press menu: delete the song from the phone (asks first)
+  // The song is handed in by the menu (the one that was pressed), never looked up again later.
   function confirmDeleteSong(song) {
+    if (!song || deletingRef.current) return;
     const bundle = song.versions && song.versions.length > 1;
+    // the file name is shown too, so it can be matched with the name Android shows in its own confirm box
+    const fileLine = song.filename ? '\n\nFile: ' + song.filename : '';
     Alert.alert(
       'Delete this song?',
       (bundle
         ? 'The whole bundle file (all ' + song.versions.length + ' versions) will be deleted from your phone.'
-        : '"' + song.title + '" will be deleted from your phone.') + ' Android may ask you to confirm. This cannot be undone.',
+        : '"' + song.title + '"' + (song.artist ? ' by ' + song.artist : '') + ' will be deleted from your phone.') +
+        fileLine +
+        '\n\nAndroid may ask you to confirm. Check that the name it shows is the same. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: () => deleteSongNow(song) },
@@ -593,9 +600,24 @@ function MusicApp({ settings, updateSettings }) {
   }
 
   async function deleteSongNow(song) {
-    const ok = await SongTools.deleteSongFile(song);
-    if (!ok) {
-      showToast('The song was not deleted');
+    // one delete at a time: a second one started while Android's confirm box is open could get mixed up with the first
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    try {
+      await deleteSongNowInner(song);
+    } finally {
+      deletingRef.current = false;
+    }
+  }
+
+  async function deleteSongNowInner(song) {
+    const res = await SongTools.deleteSongFile(song);
+    if (!res.ok) {
+      showToast(
+        res.reason === 'mismatch'
+          ? 'Stopped: the file on the phone is not this song. Nothing was deleted.'
+          : 'The song was not deleted'
+      );
       return;
     }
     const ids = new Set([song.id]);
@@ -764,19 +786,23 @@ function MusicApp({ settings, updateSettings }) {
 
   // Long press on a cover in the grid: the screen blurs, the cover grows a little and the song menu appears on its side.
   // (A long press on a row in the list view still opens the song editor.)
+  // `pressed` is the very song that was pressed (sent by the tile / row). The list position is only used when it is missing.
   const onSongLong = useCallback(
-    (index, rect) => {
-      const sg = songList[index];
+    (index, rect, pressed) => {
+      const sg = pressed || songList[index];
       if (!sg || picking) return;
-      if (rect && rect.w > 0) setSongMenu({ song: sg, rect: rect });
+      // Only one menu at a time: a second long press while a menu is open (or still closing) is ignored,
+      // so the menu can never switch to another song under your finger.
+      if (rect && rect.w > 0) setSongMenu((cur) => (cur ? cur : { song: sg, rect: rect }));
       else setEditSong(sg);
     },
     [songList, picking]
   );
 
   const onGroupSongLong = useCallback(
-    (index) => {
-      if (openedGroup && openedGroup.songs[index]) setEditSong(openedGroup.songs[index]);
+    (index, rect, pressed) => {
+      const sg = pressed || (openedGroup ? openedGroup.songs[index] : null);
+      if (sg) setEditSong(sg);
     },
     [openedGroup]
   );
@@ -1588,17 +1614,17 @@ function MusicApp({ settings, updateSettings }) {
       {/* Long press on a cover: blurred screen, the cover grows, Share / Delete / Add to playlist on its side */}
       {songMenu ? (
         <SongMenu
+          key={songMenu.song.id}
           song={songMenu.song}
           rect={songMenu.rect}
           onClose={() => setSongMenu(null)}
-          onShare={() => {
-            const sg = songMenu.song;
+          onShare={(sg) => {
             SongTools.shareSong(sg).then((ok) => {
               if (!ok) showToast('Could not share this song');
             });
           }}
-          onDelete={() => confirmDeleteSong(songMenu.song)}
-          onAdd={() => setAddTo(songMenu.song)}
+          onDelete={(sg) => confirmDeleteSong(sg)}
+          onAdd={(sg) => setAddTo(sg)}
         />
       ) : null}
 
