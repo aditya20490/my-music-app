@@ -50,6 +50,7 @@ function cleanPlaylists(list) {
       id: String(p.id),
       name: String(p.name || 'Playlist'),
       cover: typeof p.cover === 'string' ? p.cover : '',
+      desc: typeof p.desc === 'string' ? p.desc.slice(0, 150) : '', // the short description shown next to the cover
       songIds: Array.isArray(p.songIds) ? p.songIds.map((x) => String(x)) : [],
     }));
 }
@@ -84,7 +85,7 @@ export function saveFavs(set) {
   return writeJSON(FAV_KEY, Array.from(set));
 }
 
-// playlists: [{ id, name, cover (a picture file path, or '' for none), songIds: [] }]
+// playlists: [{ id, name, cover (a picture file path, or '' for none), desc (short text, or ''), songIds: [] }]
 export function savePlaylists(list) {
   return writeJSON(PLAYLISTS_KEY, list);
 }
