@@ -396,8 +396,12 @@ export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
   const panelBg = t.isDark ? 'rgba(38,38,40,0.97)' : 'rgba(250,250,252,0.98)';
   const line = t.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)';
 
-  const Row = ({ icon, label, color, onPress, last }) => (
+  // A plain function that returns the row (NOT a component declared inside this component). A component declared here
+  // would be a brand new component on every re-render, so the buttons were torn down and rebuilt each time the app
+  // refreshed in the background, and taps on Share / Add / Delete were sometimes lost.
+  const row = (key, icon, label, color, onPress, last) => (
     <TouchableOpacity
+      key={key}
       activeOpacity={0.6}
       onPress={onPress}
       style={{
@@ -479,9 +483,9 @@ export function SongMenu({ song, rect, onClose, onShare, onDelete, onAdd }) {
               ],
             }}
           >
-            <Row icon="share-outline" label="Share" color={t.text} onPress={openShare} />
-            <Row icon="add-circle-outline" label="Add to playlist" color={t.text} onPress={() => close(onAdd)} />
-            <Row icon="trash-outline" label="Delete" color="#FF5A5F" onPress={() => close(onDelete)} last />
+            {row('share', 'share-outline', 'Share', t.text, openShare)}
+            {row('add', 'add-circle-outline', 'Add to playlist', t.text, () => close(() => onAdd(song)))}
+            {row('delete', 'trash-outline', 'Delete', '#FF5A5F', () => close(() => onDelete(song)), true)}
           </Animated.View>
         </View>
       </Modal>
