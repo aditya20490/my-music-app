@@ -63,15 +63,32 @@ export async function shareSong(song) {
   }
 }
 
-// Deletes the real file from the phone (Android asks you to confirm). Returns true when it is gone.
+// Deletes the real file from the phone (Android asks you to confirm).
+// Returns { ok: true } when it is gone, or { ok: false, reason } with reason 'mismatch' (the file behind that number is
+// not this song, so NOTHING was asked or deleted), 'unavailable', or 'declined' (you said no in Android's box).
 export async function deleteSongFile(song) {
   const assetId = assetIdOf(song);
-  if (!MediaLibrary || typeof MediaLibrary.deleteAssetsAsync !== 'function' || !assetId) return false;
+  if (!MediaLibrary || typeof MediaLibrary.deleteAssetsAsync !== 'function' || !assetId) return { ok: false, reason: 'unavailable' };
+
+  // Safety check: ask the phone which file sits behind this number and compare its name with the song we mean to delete.
+  // If they differ, stop before Android's confirm box is even shown, so another song can never be deleted by mistake.
+  try {
+    if (typeof MediaLibrary.getAssetInfoAsync === 'function' && song && song.filename) {
+      const info = await MediaLibrary.getAssetInfoAsync(assetId);
+      if (!info || !info.filename) return { ok: false, reason: 'mismatch' };
+      if (String(info.filename).trim().toLowerCase() !== String(song.filename).trim().toLowerCase()) {
+        return { ok: false, reason: 'mismatch' };
+      }
+    }
+  } catch (e) {
+    // the phone could not tell us (not a sign of a wrong file): go on, Android's own box still asks you
+  }
+
   try {
     const res = await MediaLibrary.deleteAssetsAsync([assetId]);
-    return res !== false;
+    return res !== false ? { ok: true } : { ok: false, reason: 'declined' };
   } catch (e) {
-    return false;
+    return { ok: false, reason: 'declined' };
   }
 }
 
@@ -134,9 +151,47 @@ export async function copyForShare(fileUrl, baseName) {
   }
 }
 
+// Saves a file straight into the phone's Download folder (not a sub-folder) and returns an address other apps can read,
+// or null when that is not possible (then the caller shares the file from the app's own folder instead).
+// A file with the same name from an earlier share is replaced, so Download does not fill up with "(1)", "(2)" copies.
+const MIME_BY_EXT = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  heic: 'image/heic',
+};
+export async function saveToDownloads(fileUrl) {
+  try {
+    if (!Native || typeof Native.saveToDownloads !== 'function' || !fileUrl) return null;
+    const from = String(fileUrl);
+    const clean = from.split('?')[0];
+    const name = decodeURIComponentSafe(clean.slice(clean.lastIndexOf('/') + 1));
+    const m = name.match(/\.([A-Za-z0-9]{2,5})$/);
+    const mime = (m && MIME_BY_EXT[m[1].toLowerCase()]) || 'application/octet-stream';
+    const uri = await Native.saveToDownloads(from.indexOf('://') >= 0 ? from : 'file://' + from, name, mime);
+    return uri ? String(uri) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function decodeURIComponentSafe(t) {
+  try {
+    return decodeURIComponent(t);
+  } catch (e) {
+    return t;
+  }
+}
+
 // Shares the real audio file together with one or more pictures (already turned into content addresses).
 //  opts.pkg   = the app to send to straight away ('' = the phone's own share list, 'sms' = the default messages app)
 //  opts.audio = false sends only the pictures (for apps like Instagram Stories that cannot take a song)
+// Everything goes out as a DOCUMENT (a file, not a "photo" or "voice/audio message"), so WhatsApp and the others do not
+// shrink pictures and do not refuse songs bigger than 16 MB. Only the picture-only case (Instagram Stories, which can
+// only take a picture) stays a picture.
 // Returns { ok: true } or { ok: false, notInstalled: true } or { ok: false }.
 export async function shareFiles(song, uris, opts) {
   const o = opts || {};
@@ -144,7 +199,7 @@ export async function shareFiles(song, uris, opts) {
   const title = (song && song.title) || 'Song';
   if (Native && typeof Native.shareFiles === 'function') {
     try {
-      await Native.shareFiles(assetId, uris || [], title, o.pkg || '');
+      await Native.shareFiles(assetId, uris || [], title, o.pkg || '', o.audio !== false);
       return { ok: true };
     } catch (e) {
       if (e && e.code === 'E_NOT_FOUND') return { ok: false, notInstalled: true };
