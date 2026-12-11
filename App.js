@@ -13,6 +13,7 @@ import {
   BackHandler,
   Keyboard,
   AppState,
+  PanResponder,
   Animated,
   Easing,
   DeviceEventEmitter,
@@ -42,6 +43,7 @@ import {
   PlaylistEditor,
   PlaylistTile,
   PlaylistCover,
+  CoverFlight,
   AddToPlaylistSheet,
   SongMenu,
   PickBar,
@@ -252,6 +254,23 @@ function MusicApp({ settings, updateSettings }) {
     },
     []
   );
+
+  // The floating button of the build (bottom right) is only for the Songs tab ('plus'), turns into "New" on the Playlists tab,
+  // and is gone on every other screen (an opened playlist, For You, Favourites, picking songs ...)
+  const fabMode = firstRun || picking || openGroup ? 'none' : tab === 'songs' ? 'plus' : tab === 'playlists' ? 'new' : 'none';
+  useEffect(() => {
+    try {
+      global.__musicFabMode = fabMode;
+    } catch (e) {}
+    DeviceEventEmitter.emit('musicFabMode', fabMode);
+  }, [fabMode]);
+  const newPlaylistRef = useRef(null);
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('musicNewPlaylist', () => {
+      if (newPlaylistRef.current) newPlaylistRef.current();
+    });
+    return () => sub.remove();
+  }, []);
   useEffect(() => {
     setPlMenu(false);
     setMoveId(null);
@@ -512,7 +531,7 @@ function MusicApp({ settings, updateSettings }) {
     const list = groupListRef.current;
     if (!list || typeof list.scrollToOffset !== 'function') return;
     const rowTop = groupHeadH.current + ROW_H * index;
-    const viewH = height - insets.top - 56 - 150; // the list area without the top bar and the move bar
+    const viewH = height - insets.top - 56 - 100; // the list area without the top bar and the (small) move bar
     const y = groupScrollY.current;
     if (rowTop < y) list.scrollToOffset({ offset: Math.max(0, rowTop - ROW_H), animated: true });
     else if (rowTop + ROW_H > y + viewH) list.scrollToOffset({ offset: rowTop + ROW_H * 2 - viewH, animated: true });
@@ -536,6 +555,7 @@ function MusicApp({ settings, updateSettings }) {
   function startNewPlaylist(preIds) {
     setPlaylistEditor({ id: null, name: '', cover: '', desc: '', preIds: preIds || [] });
   }
+  newPlaylistRef.current = () => startNewPlaylist([]);
 
   // Step 2: you are taken to the home screen to pick the songs (the songs in preIds are already ticked)
   function beginPicking(info, ids) {
@@ -768,6 +788,143 @@ function MusicApp({ settings, updateSettings }) {
     }
     return playlistGroups.find((g) => g.key === openGroup.key) || null;
   }, [openGroup, playlistGroups, mixes]);
+
+  // ---------- Opening a playlist: the cover flies from its tile into its place; swiping sideways opens the next / previous ----------
+  const openFrom = useRef(null); // where the tapped tile's cover was (window coordinates)
+  const overlayRef = useRef(null);
+  const coverBoxRef = useRef(null);
+  const [coverHidden, setCoverHidden] = useState(false); // the page's own cover waits while the flying copy is on its way
+  const [flight, setFlight] = useState(null);
+  const openAnim = useRef(new Animated.Value(0)).current; // the page fading in
+  const pageX = useRef(new Animated.Value(0)).current; // the page sliding sideways
+  const swipeBusy = useRef(false);
+  const swipeEnter = useRef(false);
+  const isOpen = !!openedGroup;
+
+  useEffect(() => {
+    if (!isOpen) {
+      openAnim.setValue(0);
+      pageX.setValue(0);
+      swipeBusy.current = false;
+      swipeEnter.current = false;
+      openFrom.current = null;
+      setFlight(null);
+      setCoverHidden(false);
+      return;
+    }
+    Animated.timing(openAnim, { toValue: 1, duration: OPEN_FADE_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [isOpen]);
+
+  // safety: the real cover is never left hidden
+  useEffect(() => {
+    if (!coverHidden) return undefined;
+    const timer = setTimeout(() => {
+      setCoverHidden(false);
+      setFlight(null);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [coverHidden]);
+
+  // the page's cover has its place: measure it, then the flying copy starts
+  const onCoverLayout = useCallback(() => {
+    const from = openFrom.current;
+    if (!from) return;
+    openFrom.current = null;
+    const cover = coverBoxRef.current;
+    const layer = overlayRef.current;
+    if (!cover || !layer || typeof cover.measureInWindow !== 'function' || typeof layer.measureInWindow !== 'function') {
+      setCoverHidden(false);
+      return;
+    }
+    cover.measureInWindow((x, y, w) => {
+      layer.measureInWindow((ox, oy) => {
+        if (!(w > 0)) {
+          setCoverHidden(false);
+          return;
+        }
+        setFlight({ from: { x: from.x - ox, y: from.y - oy, w: from.w }, to: { x: x - ox, y: y - oy, w: w } });
+      });
+    });
+  }, []);
+
+  // the neighbours of the opened page (in the order of the tab it came from)
+  const swipeList =
+    openGroup && openGroup.type === 'mix'
+      ? visibleMixes.some((g) => g.key === openGroup.key)
+        ? visibleMixes
+        : mixes
+      : visiblePlaylists.some((g) => openGroup && g.key === openGroup.key)
+      ? visiblePlaylists
+      : playlistGroups;
+  const swipeIdx = openGroup ? swipeList.findIndex((g) => g.key === openGroup.key) : -1;
+  const swipeRef = useRef({});
+  swipeRef.current = {
+    can: !!openedGroup && !moveId && !plMenu && !picking,
+    type: openGroup ? openGroup.type : 'playlist',
+    prev: swipeIdx > 0 ? swipeList[swipeIdx - 1].key : null,
+    next: swipeIdx >= 0 && swipeIdx < swipeList.length - 1 ? swipeList[swipeIdx + 1].key : null,
+    width: width,
+  };
+
+  const springPage = useRef((to, cb) => {
+    Animated.spring(pageX, {
+      toValue: to,
+      stiffness: SWIPE_STIFFNESS,
+      damping: SWIPE_DAMPING,
+      mass: SWIPE_MASS,
+      overshootClamping: true,
+      useNativeDriver: true,
+    }).start(cb);
+  }).current;
+
+  const swipePan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponderCapture: (e, g) =>
+        swipeRef.current.can && !swipeBusy.current && Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (e, g) => {
+        const sw = swipeRef.current;
+        const nb = g.dx < 0 ? sw.next : sw.prev;
+        pageX.setValue(g.dx * (nb ? SWIPE_DRAG : SWIPE_EDGE_DRAG));
+      },
+      onPanResponderRelease: (e, g) => swipeEnd(g.dx, g.vx),
+      onPanResponderTerminate: () => swipeEnd(0, 0),
+    })
+  ).current;
+
+  function swipeEnd(dx, vx) {
+    const sw = swipeRef.current;
+    const dir = dx < 0 ? 1 : -1; // 1 = the next playlist (swipe left), -1 = the previous one (swipe right)
+    const nb = dir > 0 ? sw.next : sw.prev;
+    const far = Math.abs(dx) > sw.width * SWIPE_COMMIT_FRACTION || (Math.abs(vx) > SWIPE_COMMIT_VELOCITY && vx * dx > 0 && Math.abs(dx) > 30);
+    if (!nb || !far) {
+      springPage(0);
+      return;
+    }
+    swipeBusy.current = true;
+    springPage(-dir * sw.width, (r) => {
+      if (r && r.finished === false) {
+        swipeBusy.current = false;
+        return;
+      }
+      // the next page starts off screen on the other side and slides in as soon as it is drawn
+      pageX.setValue(dir * sw.width);
+      groupScrollY.current = 0;
+      groupHeadH.current = 0;
+      openFrom.current = null;
+      swipeEnter.current = true;
+      setOpenGroup({ type: sw.type, key: nb });
+    });
+  }
+
+  useEffect(() => {
+    if (!swipeEnter.current) return;
+    swipeEnter.current = false;
+    springPage(0, () => {
+      swipeBusy.current = false;
+    });
+  }, [openGroup ? openGroup.key : '']);
 
   // The place (1, 2, 3...) of the song that is being moved, 0 when there is none
   const movePos = useMemo(() => {
@@ -1144,7 +1301,11 @@ function MusicApp({ settings, updateSettings }) {
     [currentId, onGroupSongPress, onGroupSongLong, favs, toggleFav, moveId, openedGroup]
   );
 
-  const openPlaylist = useCallback((g) => setOpenGroup({ type: 'playlist', key: g.key }), []);
+  const openPlaylist = useCallback((g, rect) => {
+    openFrom.current = rect || null;
+    setCoverHidden(!!rect);
+    setOpenGroup({ type: 'playlist', key: g.key });
+  }, []);
   const renderPlaylist = useCallback(
     ({ item }) => <PlaylistTile group={item} size={albumSize} onPress={openPlaylist} />,
     [albumSize, openPlaylist]
@@ -1281,22 +1442,6 @@ function MusicApp({ settings, updateSettings }) {
         </View>
       ) : null}
 
-      {tab === 'playlists' ? (
-        <View style={s.actionRow}>
-          <TouchableOpacity style={{ flex: 1 }} onPress={() => startNewPlaylist([])} activeOpacity={0.8}>
-            <LinearGradient
-              colors={[t.accent, t.accent2]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={s.actionButton}
-            >
-              <Ionicons name="add" size={20} color={t.onAccent} />
-              <Text style={s.actionTextWhite}>New playlist</Text>
-            </LinearGradient>
-          </TouchableOpacity>
-        </View>
-      ) : null}
-
       {tab === 'foryou' ? (
         <ForYouHeader status={ForYouEnrich.getEnrichStatus()} count={mixes.length} onRefresh={refreshMixes} />
       ) : null}
@@ -1316,7 +1461,7 @@ function MusicApp({ settings, updateSettings }) {
   const playlistEmpty = (
     <View style={s.emptyWrap}>
       <Text style={s.centerText}>
-        {query.trim() !== '' ? 'Nothing matches your search.' : 'No playlists yet. Tap "New playlist" to make one.'}
+        {query.trim() !== '' ? 'Nothing matches your search.' : 'No playlists yet. Tap New to make one.'}
       </Text>
     </View>
   );
@@ -1463,6 +1608,17 @@ function MusicApp({ settings, updateSettings }) {
         <TabBar items={tabItems} value={tab} onChange={setTab} />
       </Animated.View>
 
+      {/* Only in the plain player (without the tools button of the build): a small New pill on the Playlists tab */}
+      {tab === 'playlists' && !openGroup && !picking && !firstRun && !(global && global.__musicToolsFab) ? (
+        <TouchableOpacity
+          onPress={() => startNewPlaylist([])}
+          activeOpacity={0.85}
+          style={{ position: 'absolute', right: 14, bottom: insets.bottom + 92, height: 46, paddingHorizontal: 22, borderRadius: 23, backgroundColor: t.accent, alignItems: 'center', justifyContent: 'center', elevation: 6 }}
+        >
+          <Text style={{ color: t.onAccent, fontSize: 16, fontWeight: '800' }}>New</Text>
+        </TouchableOpacity>
+      ) : null}
+
       {/* Slide bar on the right edge */}
       <FastScroll ref={fastRef} top={insets.top + 12} bottom={listBottom} onJump={jumpTo} />
 
@@ -1483,7 +1639,8 @@ function MusicApp({ settings, updateSettings }) {
 
       {/* Playlist / For You page */}
       {openedGroup ? (
-        <View style={[s.overlay, { paddingTop: insets.top + 8 }]}>
+        <Animated.View ref={overlayRef} collapsable={false} style={[s.overlay, { paddingTop: insets.top + 8, opacity: openAnim }]}>
+          <Animated.View style={{ flex: 1, transform: [{ translateX: pageX }] }} {...swipePan.panHandlers}>
           <View style={s.overlayTop}>
             <TouchableOpacity style={s.headerBtn} onPress={() => setOpenGroup(null)}>
               <Ionicons name="chevron-back" size={24} color={t.text} />
@@ -1496,6 +1653,7 @@ function MusicApp({ settings, updateSettings }) {
             ) : null}
           </View>
           <FlatList
+            key={openGroup ? openGroup.type + ':' + openGroup.key : 'group'}
             ref={groupListRef}
             data={openedGroup.songs}
             keyExtractor={(item) => item.id}
@@ -1508,7 +1666,14 @@ function MusicApp({ settings, updateSettings }) {
             }}
             scrollEventThrottle={32}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingBottom: moveId ? insets.bottom + 190 : listBottom }}
+            // normal scroll physics, also on short playlists: the page always gives a little (stretch / bounce)
+            overScrollMode="always"
+            bounces
+            alwaysBounceVertical
+            contentContainerStyle={{
+              paddingBottom: moveId ? insets.bottom + 110 : listBottom,
+              minHeight: height - insets.top - 56 + 100,
+            }}
             ListEmptyComponent={
               openedGroup.playlist ? (
                 <Text style={[s.centerText, { marginTop: 24, paddingHorizontal: 32 }]}>
@@ -1527,7 +1692,9 @@ function MusicApp({ settings, updateSettings }) {
                   // With a description: the cover moves to the left and the description sits on its right.
                   // The cover is a little smaller then, and the text is cut (...) to the height of the cover.
                   <View style={{ flexDirection: 'row', alignItems: 'flex-start', alignSelf: 'stretch' }}>
-                    <PlaylistCover playlist={openedGroup} songs={openedGroup.songs} size={descCover} radius={18} />
+                    <View ref={coverBoxRef} collapsable={false} onLayout={onCoverLayout} style={{ opacity: coverHidden ? 0 : 1 }}>
+                      <PlaylistCover playlist={openedGroup} songs={openedGroup.songs} size={descCover} radius={18} />
+                    </View>
                     <Text
                       style={{ flex: 1, marginLeft: 14, color: t.muted, fontSize: 14, lineHeight: DESC_LINE, paddingTop: 2 }}
                       numberOfLines={Math.max(2, Math.floor(descCover / DESC_LINE))}
@@ -1537,7 +1704,9 @@ function MusicApp({ settings, updateSettings }) {
                     </Text>
                   </View>
                 ) : openedGroup.playlist ? (
-                  <PlaylistCover playlist={openedGroup} songs={openedGroup.songs} size={Math.min(width * 0.55, 240)} radius={20} />
+                  <View ref={coverBoxRef} collapsable={false} onLayout={onCoverLayout} style={{ opacity: coverHidden ? 0 : 1 }}>
+                    <PlaylistCover playlist={openedGroup} songs={openedGroup.songs} size={Math.min(width * 0.55, 240)} radius={20} />
+                  </View>
                 ) : (
                   <Art song={openedGroup.songs[0]} size={Math.min(width * 0.55, 240)} radius={20} />
                 )}
@@ -1576,13 +1745,11 @@ function MusicApp({ settings, updateSettings }) {
           {openedGroup.playlist && moveId && movePos > 0 ? (
             <MoveBar
               bottom={insets.bottom + 12}
-              title={(openedGroup.songs[movePos - 1] ? openedGroup.songs[movePos - 1].title : '') || 'Move song'}
               pos={movePos}
               total={openedGroup.songs.length}
               onUp={() => nudgePlaylistSong(openedGroup.id, moveId, -1)}
               onDown={() => nudgePlaylistSong(openedGroup.id, moveId, 1)}
               onGoTo={(n) => movePlaylistSong(openedGroup.id, moveId, n)}
-              onDone={() => setMoveId(null)}
             />
           ) : null}
           {openedGroup.playlist && plMenu ? (
@@ -1649,6 +1816,24 @@ function MusicApp({ settings, updateSettings }) {
               </View>
             </>
           ) : null}
+          </Animated.View>
+        </Animated.View>
+      ) : null}
+
+      {/* The cover flying from the playlist tile to its place on the opened playlist page */}
+      {flight && openedGroup && openedGroup.playlist ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}>
+          <CoverFlight
+            playlist={openedGroup}
+            songs={openedGroup.songs}
+            from={flight.from}
+            to={flight.to}
+            radius={openedGroup.desc ? 18 : 20}
+            onDone={() => {
+              setFlight(null);
+              setCoverHidden(false);
+            }}
+          />
         </View>
       ) : null}
 
@@ -1815,6 +2000,17 @@ function Root() {
     </ThemeContext.Provider>
   );
 }
+
+// ---------- Playlist page feel (change these numbers to tune it) ----------
+const OPEN_FADE_MS = 220; // the playlist page fades in while the cover flies in
+// Swiping to the next / previous playlist. A higher stiffness / damping = a harder, snappier spring (less floaty).
+const SWIPE_STIFFNESS = 650;
+const SWIPE_DAMPING = 44;
+const SWIPE_MASS = 1;
+const SWIPE_DRAG = 0.6; // the page follows the finger a bit heavier than 1:1
+const SWIPE_EDGE_DRAG = 0.2; // first / last playlist: it hardly moves
+const SWIPE_COMMIT_FRACTION = 0.28; // pull more than this part of the screen width to switch playlist
+const SWIPE_COMMIT_VELOCITY = 0.9; // or flick faster than this
 
 export default function App() {
   return (
