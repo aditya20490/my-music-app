@@ -42,7 +42,7 @@ Owner GitHub: `aditya20490`. Music Plus (APK `com.mymusic.plus`) is built ONLY b
 | Several covers per song, auto-switch every 7 s, pinning | `src/CoverShow.js` |
 | Dynamic island pill (in-app) | `src/DynamicIsland.js` |
 | Playlists UI, long-press song menu, pick bars, toast | `src/PlaylistUI.js` |
-| Share sheet (song / lyrics / cover cards + real audio file) | `src/ShareSheet.js` (uses `react-native-view-shot`) |
+| Share sheet (song / lyrics / cover cards + real audio file) | `src/ShareSheet.js` (uses `react-native-view-shot`; the card pictures are taken from a big hidden copy, `EXPORT_W` px wide, with the original cover) |
 | Edit song (title/artist/album/cover/lyrics, in-app only) | `src/EditSong.js` + `src/edits.js` |
 | Album editor | `src/AlbumEditor.js` |
 | Online cover finder (iTunes) + lyrics finder (LRCLIB) | `src/Finders.js` |
@@ -54,7 +54,7 @@ Owner GitHub: `aditya20490`. Music Plus (APK `com.mymusic.plus`) is built ONLY b
 | Favorites + playlists storage | `src/collections.js` |
 | Tag reading without native lib; embedded cover reading | `src/tagReader.js`, `src/embeddedArt.js` |
 | Cover dominant color | `src/coverColors.js` (+ native `CoverColor.kt`, JS fallback if missing) |
-| Share/delete/blur native helpers | `src/songTools.js` (+ native `SongToolsModule.kt`) |
+| Share/delete/blur native helpers | `src/songTools.js` (+ native `SongToolsModule.kt`). Everything shared goes out as a DOCUMENT (generic MIME type, so WhatsApp does not shrink pictures or refuse songs over 16 MB); card pictures are saved straight into `Download/`. `deleteSongFile` checks the file name behind the song id before Android's confirm box. |
 | File sizes for sorting | `src/sizes.js` |
 | First-run "Preparing" screen | `src/PrepScreen.js`, `src/firstRun.js` |
 | Slide bar on right edge | `src/FastScroll.js` |
@@ -66,7 +66,7 @@ All registered through `EightDPackage.kt`. Names are what JS sees in `NativeModu
 |---|---|---|
 | `EightD` | `EightDModule.kt` + `EightDDsp.kt` | `start(uri,posMs,volume,playing)`, `stop`, `setPlaying`, `seekTo`, `setVolume`, `setParams(speed,intensity,room,reverb,bass,tilt)`, `tiltAvailable`, `getPosition`. Plays the same file with the 8D effect in parallel; the normal TrackPlayer keeps running muted as the clock/notification. |
 | `CoverColor` | `CoverColor.kt` | main/second color of a cover |
-| `SongTools` | `SongToolsModule.kt` | `shareSong`, `shareFiles`, `blurTo` |
+| `SongTools` | `SongToolsModule.kt` | `shareSong`, `shareFiles(assetId, extraUris, title, pkg, asDocument)`, `saveToDownloads(srcPath, name, mime)`, `blurTo` |
 
 ## State (AsyncStorage keys)
 `mm_edits_v1`, `mm_favs_v1`, `mm_playlists_v1`, `mm_custom_albums_v1` (old, migrated), `mm_hidden_albums_v1` (old, discarded), `mm_sizes_v1`, `mm_glow_v2`, `mm_cover_pins_v1`, `mm_setup_done_v1`, `mm_taste_v1`, `mm_artist_tags_v1`, `mm_foryou_meta_v1`, `eightd.settings.v2`. Song audio files are never modified; edits live only inside the app.
@@ -90,18 +90,3 @@ Super-listener's build scripts patch the **build copy** of these files by search
 
 ## Working with the owner
 The owner (Aditya) builds only through GitHub Actions and installs the APK from Releases; he is not a mobile developer and has built these apps with AI help. Give complete, copy-pasteable file contents or exact find/replace blocks, explain in plain language, and say which file each change goes in.
-he prefer the to take the results as
-
-File 1
-File 2
-File 3
-
-Repo name 1
-File 1 path 
-file 3 path 
-
-Repo name 2 
-File 2 path
-
-
-Explanation in plain language 
