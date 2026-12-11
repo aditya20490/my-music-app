@@ -137,17 +137,29 @@ export function PickMark({ n, style }) {
 
 // ---------- List view row ----------
 // pick: undefined = normal row. 0 = in "pick songs" mode, not picked. 1, 2, 3... = picked (the number is the pick order).
-export const SongRow = React.memo(function SongRow({ song, index, active, onPress, onLongPress, fav, onFav, pick }) {
+// hideTime: true = the song length is not shown (playlist pages).
+// delayLong: how many milliseconds a press must last to count as a long press (default 500; playlists use a shorter one).
+// moveNo: when a playlist is in "move a song" mode, every row shows its place number here; selected = the row being moved.
+export const SongRow = React.memo(function SongRow({ song, index, active, onPress, onLongPress, fav, onFav, pick, hideTime, delayLong, moveNo, selected }) {
   const { t, s } = useTheme();
   const sub = (song.artist || 'Unknown artist') + (song.album ? '  •  ' + song.album : '');
   return (
     <TouchableOpacity
       activeOpacity={0.7}
-      style={[s.row, pick ? { backgroundColor: t.accent + '1F' } : null]}
+      style={[s.row, pick ? { backgroundColor: t.accent + '1F' } : null, selected ? { backgroundColor: t.accent + '2E' } : null]}
       onPress={() => onPress(index)}
       onLongPress={onLongPress ? () => onLongPress(index, undefined, song) : undefined}
+      delayLongPress={delayLong}
     >
       {pick !== undefined ? <PickMark n={pick} style={{ marginRight: 12 }} /> : null}
+      {moveNo !== undefined ? (
+        <Text
+          style={{ width: 30, marginRight: 6, textAlign: 'center', fontSize: 13, fontWeight: '800', color: selected ? t.accent : t.muted }}
+          numberOfLines={1}
+        >
+          {moveNo}
+        </Text>
+      ) : null}
       <Art song={song} size={54} radius={12} />
       <View style={s.rowText}>
         <Text style={[s.rowTitle, active && { color: t.accent }]} numberOfLines={1}>
@@ -173,7 +185,8 @@ export const SongRow = React.memo(function SongRow({ song, index, active, onPres
           <Text style={{ color: t.accent, fontSize: 11, fontWeight: '800', marginLeft: 3 }}>{song.versions.length}</Text>
         </View>
       ) : null}
-      <Text style={s.rowTime}>{formatTime(song.duration)}</Text>
+      {selected ? <Ionicons name="swap-vertical" size={22} color={t.accent} style={{ marginHorizontal: 6 }} /> : null}
+      {hideTime ? null : <Text style={s.rowTime}>{formatTime(song.duration)}</Text>}
       {onFav && pick === undefined ? (
         <TouchableOpacity
           onPress={() => onFav(song.id)}
