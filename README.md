@@ -90,3 +90,18 @@ Super-listener's build scripts patch the **build copy** of these files by search
 
 ## Working with the owner
 The owner (Aditya) builds only through GitHub Actions and installs the APK from Releases; he is not a mobile developer and has built these apps with AI help. Give complete, copy-pasteable file contents or exact find/replace blocks, explain in plain language, and say which file each change goes in.
+he prefer the to take the results as
+
+File 1
+File 2
+File 3
+
+Repo name 1
+File 1 path 
+file 3 path 
+
+Repo name 2 
+File 2 path
+
+
+Explanation in plain language 
