@@ -41,7 +41,7 @@ Owner GitHub: `aditya20490`. Music Plus (APK `com.mymusic.plus`) is built ONLY b
 | Animated player backgrounds (6 styles) | `src/PlayerGlow.js` (`GLOW_STYLES`, `GlowBackground`) |
 | Several covers per song, auto-switch every 7 s, pinning | `src/CoverShow.js` |
 | Dynamic island pill (in-app) | `src/DynamicIsland.js` |
-| Playlists UI, long-press song menu, pick bars, toast | `src/PlaylistUI.js` |
+| Playlists UI (editor with name / description / cover: "Find pictures" opens wallpaperaccess.com in Chrome, "Select from device" = gallery), long-press song menu, "move a song" bar (`MoveBar`), pick bars, toast | `src/PlaylistUI.js`. On a playlist page: songs show no length, a short press (250 ms) selects a song for moving (`moveId` in `App.js`, `movePlaylistSong`), the description sits right of a smaller left cover (centered cover when there is none) |
 | Share sheet (song / lyrics / cover cards + real audio file) | `src/ShareSheet.js` (uses `react-native-view-shot`; the card pictures are taken from a big hidden copy, `EXPORT_W` px wide, with the original cover) |
 | Edit song (title/artist/album/cover/lyrics, in-app only) | `src/EditSong.js` + `src/edits.js` |
 | Album editor | `src/AlbumEditor.js` |
@@ -51,7 +51,7 @@ Owner GitHub: `aditya20490`. Music Plus (APK `com.mymusic.plus`) is built ONLY b
 | Export library as JSON | `src/exportLibrary.js` |
 | Themes/colors; UI styles (Classic, Neumorphism) | `src/theme.js`, `src/uiStyles.js` |
 | Row/tile/seek bar/mini player components | `src/ui.js` |
-| Favorites + playlists storage | `src/collections.js` |
+| Favorites + playlists storage (`{ id, name, cover, desc, songIds }`) | `src/collections.js` |
 | Tag reading without native lib; embedded cover reading | `src/tagReader.js`, `src/embeddedArt.js` |
 | Cover dominant color | `src/coverColors.js` (+ native `CoverColor.kt`, JS fallback if missing) |
 | Share/delete/blur native helpers | `src/songTools.js` (+ native `SongToolsModule.kt`). Everything shared goes out as a DOCUMENT (generic MIME type, so WhatsApp does not shrink pictures or refuse songs over 16 MB); card pictures are saved straight into `Download/`. `deleteSongFile` checks the file name behind the song id before Android's confirm box. |
@@ -66,7 +66,7 @@ All registered through `EightDPackage.kt`. Names are what JS sees in `NativeModu
 |---|---|---|
 | `EightD` | `EightDModule.kt` + `EightDDsp.kt` | `start(uri,posMs,volume,playing)`, `stop`, `setPlaying`, `seekTo`, `setVolume`, `setParams(speed,intensity,room,reverb,bass,tilt)`, `tiltAvailable`, `getPosition`. Plays the same file with the 8D effect in parallel; the normal TrackPlayer keeps running muted as the clock/notification. |
 | `CoverColor` | `CoverColor.kt` | main/second color of a cover |
-| `SongTools` | `SongToolsModule.kt` | `shareSong`, `shareFiles(assetId, extraUris, title, pkg, asDocument)`, `saveToDownloads(srcPath, name, mime)`, `blurTo` |
+| `SongTools` | `SongToolsModule.kt` | `shareSong`, `shareFiles(assetId, extraUris, title, pkg, asDocument)`, `saveToDownloads(srcPath, name, mime)`, `openInChrome(url)`, `blurTo` |
 
 ## State (AsyncStorage keys)
 `mm_edits_v1`, `mm_favs_v1`, `mm_playlists_v1`, `mm_custom_albums_v1` (old, migrated), `mm_hidden_albums_v1` (old, discarded), `mm_sizes_v1`, `mm_glow_v2`, `mm_cover_pins_v1`, `mm_setup_done_v1`, `mm_taste_v1`, `mm_artist_tags_v1`, `mm_foryou_meta_v1`, `eightd.settings.v2`. Song audio files are never modified; edits live only inside the app.
