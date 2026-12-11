@@ -1,7 +1,7 @@
 // Share a song, delete a song from the phone, and blur the screen behind the song menu.
 // Share and blur use the small native helper (SongTools). If it is not in the build, share falls back to plain text
 // and the menu only dims the screen.
-import { NativeModules, Platform, Share } from 'react-native';
+import { Linking, NativeModules, Platform, Share } from 'react-native';
 
 const Native = NativeModules ? NativeModules.SongTools : null;
 
@@ -148,6 +148,24 @@ export async function copyForShare(fileUrl, baseName) {
     return to;
   } catch (e) {
     return from;
+  }
+}
+
+// Opens a web page in Chrome (the phone's normal browser if Chrome is not installed). Returns true when it opened.
+export async function openInChrome(url) {
+  try {
+    if (Native && typeof Native.openInChrome === 'function') {
+      await Native.openInChrome(url);
+      return true;
+    }
+  } catch (e) {
+    // fall through to the normal way
+  }
+  try {
+    await Linking.openURL(url);
+    return true;
+  } catch (e) {
+    return false;
   }
 }
 
