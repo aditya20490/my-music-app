@@ -1,8 +1,9 @@
 // Everything for playlists and the long-press song menu:
 //  - PlaylistTile / PlaylistCover: how a playlist looks (your chosen cover photo, or the songs' covers)
-//  - PlaylistEditor: type a name and choose a cover photo
+//  - PlaylistEditor: type a name, a short description and choose a cover photo (Find pictures = web page in Chrome, Select from device = gallery)
 //  - SongMenu: the iOS-style menu (screen blurs, the pressed cover grows a little, Share / Delete / Add to playlist on its side)
 //  - AddToPlaylistSheet: pick a playlist for one song
+//  - MoveBar: the bar at the bottom of a playlist page while you move one song up / down / to a number
 //  - PickBar / PickTray: the bars shown on the home screen while you pick songs
 //  - Toast: a small message at the bottom
 // Playlists live inside the app only. The songs on the phone are never touched (except Delete, which asks first).
@@ -18,6 +19,7 @@ import {
   Pressable,
   Animated,
   Easing,
+  Keyboard,
   ScrollView,
   StyleSheet,
   useWindowDimensions,
@@ -28,7 +30,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from './theme';
 import { Art } from './ui';
 import { gradientFor, formatTime } from './utils';
-import { blurTo, BLUR_AVAILABLE } from './songTools';
+import { blurTo, BLUR_AVAILABLE, openInChrome } from './songTools';
 import ShareSheet from './ShareSheet';
 
 let FS = null;
@@ -49,6 +51,12 @@ try {
 } catch (e) {
   ImagePicker = null;
 }
+
+// The website "Find pictures" opens (in Chrome). Save a picture from there, then use "Select from device".
+export const FIND_PICTURES_URL = 'https://wallpaperaccess.com/';
+
+// Longest playlist description (it is shown next to the cover, so it has to stay short)
+export const PLAYLIST_DESC_MAX = 150;
 
 // ---------- cover photo files ----------
 // Opens the gallery, copies the chosen photo into the app. Returns { uri } or { cancelled: true } or { error }.
@@ -136,7 +144,7 @@ export const PlaylistTile = React.memo(function PlaylistTile({ group, size, onPr
 });
 
 // ---------- New playlist / Edit playlist: a name and a cover photo ----------
-// playlist: { id (null when new), name, cover }. Create: "Next" goes on to choosing songs. Edit: "Save".
+// playlist: { id (null when new), name, cover, desc }. Create: "Next" goes on to choosing songs. Edit: "Save".
 export function PlaylistEditor({ visible, playlist, songs, onClose, onSubmit }) {
   const { t } = useTheme();
   const insets = useSafeAreaInsets();
@@ -145,7 +153,9 @@ export function PlaylistEditor({ visible, playlist, songs, onClose, onSubmit }) 
 
   const [name, setName] = useState('');
   const [cover, setCover] = useState('');
+  const [desc, setDesc] = useState('');
   const [note, setNote] = useState('');
+  const [tip, setTip] = useState('');
   const [busy, setBusy] = useState(false);
   const firstCover = useRef('');
 
@@ -154,8 +164,10 @@ export function PlaylistEditor({ visible, playlist, songs, onClose, onSubmit }) 
     if (!visible || !playlist) return;
     setName(playlist.name || '');
     setCover(playlist.cover || '');
+    setDesc(playlist.desc || '');
     firstCover.current = playlist.cover || '';
     setNote('');
+    setTip('');
   }, [visible, pid]);
 
   if (!playlist) return null;
@@ -163,10 +175,19 @@ export function PlaylistEditor({ visible, playlist, songs, onClose, onSubmit }) 
   const canGo = name.trim().length > 0 && !busy;
   const box = Math.min(width * 0.5, 210);
 
+  // "Find pictures": opens the picture website in Chrome. The photo you save there is then picked with "Select from device".
+  async function findPictures() {
+    setNote('');
+    const ok = await openInChrome(FIND_PICTURES_URL);
+    if (ok) setTip('Save a picture you like from the website, come back here and tap "Select from device".');
+    else setNote('Could not open the website. Check that a browser is installed.');
+  }
+
   async function choose() {
     if (busy) return;
     setBusy(true);
     setNote('');
+    setTip('');
     const r = await pickPlaylistCover();
     setBusy(false);
     if (r.uri) {
@@ -186,7 +207,7 @@ export function PlaylistEditor({ visible, playlist, songs, onClose, onSubmit }) 
 
   function go() {
     if (!canGo) return;
-    onSubmit({ id: playlist.id, name: name.trim(), cover: cover });
+    onSubmit({ id: playlist.id, name: name.trim(), cover: cover, desc: desc.trim() });
   }
 
   const preview = { id: 'x', name: name || playlist.name || '?', cover: cover };
@@ -211,10 +232,14 @@ export function PlaylistEditor({ visible, playlist, songs, onClose, onSubmit }) 
               <Ionicons name="camera" size={20} color={t.onAccent} />
             </View>
           </TouchableOpacity>
-          <View style={{ flexDirection: 'row', marginTop: 14 }}>
-            <TouchableOpacity onPress={choose} style={st.pill} activeOpacity={0.8}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginTop: 14, paddingHorizontal: 12 }}>
+            <TouchableOpacity onPress={findPictures} style={[st.pill, { margin: 4 }]} activeOpacity={0.8}>
+              <Ionicons name="globe-outline" size={16} color={t.text} />
+              <Text style={st.pillText}>Find pictures</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={choose} style={[st.pill, { margin: 4 }]} activeOpacity={0.8}>
               <Ionicons name="image-outline" size={16} color={t.text} />
-              <Text style={st.pillText}>{cover ? 'Change cover photo' : 'Choose cover photo'}</Text>
+              <Text style={st.pillText}>Select from device</Text>
             </TouchableOpacity>
             {cover ? (
               <TouchableOpacity
@@ -222,13 +247,14 @@ export function PlaylistEditor({ visible, playlist, songs, onClose, onSubmit }) 
                   if (cover !== firstCover.current) deletePlaylistCover(cover);
                   setCover('');
                 }}
-                style={[st.pill, { marginLeft: 8 }]}
+                style={[st.pill, { margin: 4 }]}
                 activeOpacity={0.8}
               >
                 <Ionicons name="trash-outline" size={16} color="#F87171" />
               </TouchableOpacity>
             ) : null}
           </View>
+          {tip ? <Text style={{ color: t.muted, fontSize: 13, marginTop: 8, paddingHorizontal: 28, textAlign: 'center' }}>{tip}</Text> : null}
           {note ? <Text style={{ color: '#F87171', fontSize: 13, marginTop: 10, paddingHorizontal: 24, textAlign: 'center' }}>{note}</Text> : null}
 
           <View style={{ alignSelf: 'stretch', paddingHorizontal: 16 }}>
@@ -243,11 +269,125 @@ export function PlaylistEditor({ visible, playlist, songs, onClose, onSubmit }) 
               returnKeyType="done"
               onSubmitEditing={go}
             />
+            <TextInput
+              style={[st.input, { marginTop: 12, minHeight: 92, fontSize: 15, textAlignVertical: 'top' }]}
+              value={desc}
+              onChangeText={(v) => setDesc(String(v).replace(/\s*\n\s*/g, ' ').slice(0, PLAYLIST_DESC_MAX))}
+              placeholder="Description (optional)"
+              placeholderTextColor={t.muted}
+              multiline
+              maxLength={PLAYLIST_DESC_MAX}
+            />
+            <Text style={st.hint}>{desc.length + ' / ' + PLAYLIST_DESC_MAX + '  •  shown next to the cover when you open the playlist'}</Text>
             {isNew ? <Text style={st.hint}>Next, you pick the songs on the home screen.</Text> : null}
           </View>
         </ScrollView>
       </View>
     </Modal>
+  );
+}
+
+// ---------- Moving one song inside a playlist ----------
+// Shown at the bottom of a playlist page after a short press on a song. Up / Down move the song one place (hold to go
+// faster), or type the number you want it at. pos = its place now (1 = first), total = songs in the playlist.
+export function MoveBar({ bottom, title, pos, total, onUp, onDown, onGoTo, onDone }) {
+  const { t } = useTheme();
+  const st = useMemo(() => makeStyles(t), [t]);
+  const [text, setText] = useState(String(pos));
+  const [focus, setFocus] = useState(false);
+  const cb = useRef({});
+  cb.current = { onUp: onUp, onDown: onDown };
+  const timers = useRef({ a: null, b: null });
+
+  useEffect(() => {
+    if (!focus) setText(String(pos));
+  }, [pos, focus]);
+
+  function stop() {
+    if (timers.current.a) clearTimeout(timers.current.a);
+    if (timers.current.b) clearInterval(timers.current.b);
+    timers.current.a = null;
+    timers.current.b = null;
+  }
+  useEffect(() => stop, []);
+
+  // one move at once, and while the button stays pressed it keeps moving
+  function hold(dir) {
+    stop();
+    const fire = () => (dir < 0 ? cb.current.onUp() : cb.current.onDown());
+    fire();
+    timers.current.a = setTimeout(() => {
+      timers.current.b = setInterval(fire, 110);
+    }, 380);
+  }
+
+  function apply() {
+    const n = parseInt(text, 10);
+    if (isFinite(n)) onGoTo(Math.max(1, Math.min(total, n)));
+    else setText(String(pos));
+  }
+
+  const typed = parseInt(text, 10);
+  const changed = focus && isFinite(typed) && typed !== pos;
+  const circle = (icon, dir, off) => (
+    <TouchableOpacity
+      activeOpacity={0.6}
+      onPressIn={() => hold(dir)}
+      onPressOut={stop}
+      style={[st.moveBtn, off && { opacity: 0.35 }]}
+    >
+      <Ionicons name={icon} size={26} color={t.text} />
+    </TouchableOpacity>
+  );
+
+  return (
+    <View style={[st.moveBar, { bottom: bottom }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <Text style={st.moveTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={() => {
+            if (focus) apply();
+            Keyboard.dismiss();
+            onDone();
+          }}
+          style={st.moveDone}
+        >
+          <Text style={st.moveDoneText}>Done</Text>
+        </TouchableOpacity>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 10 }}>
+        {circle('chevron-up', -1, pos <= 1)}
+        <View style={{ alignItems: 'center', marginHorizontal: 14 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <TextInput
+              style={st.moveInput}
+              value={text}
+              onChangeText={(v) => setText(String(v).replace(/[^0-9]/g, '').slice(0, 5))}
+              keyboardType="number-pad"
+              selectTextOnFocus
+              onFocus={() => setFocus(true)}
+              onBlur={() => {
+                setFocus(false);
+                apply();
+              }}
+              onSubmitEditing={apply}
+              maxLength={5}
+            />
+            <Text style={{ color: t.muted, fontSize: 15, fontWeight: '700', marginLeft: 8 }}>{'of ' + total}</Text>
+            {changed ? (
+              <TouchableOpacity activeOpacity={0.8} onPress={apply} style={[st.moveDone, { marginLeft: 10, height: 34 }]}>
+                <Text style={st.moveDoneText}>Go</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </View>
+        {circle('chevron-down', 1, pos >= total)}
+      </View>
+      <Text style={st.moveHint}>Hold the arrows to move faster, or type the place you want. Tap a song to move that one instead.</Text>
+    </View>
   );
 }
 
@@ -701,6 +841,37 @@ function makeStyles(t) {
       marginTop: 26,
     },
     hint: { color: t.muted, fontSize: 12, marginTop: 10, marginLeft: 4 },
+    moveBar: {
+      position: 'absolute',
+      left: 12,
+      right: 12,
+      backgroundColor: t.card,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: t.track,
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      paddingBottom: 12,
+      elevation: 14,
+      zIndex: 40,
+    },
+    moveTitle: { flex: 1, color: t.text, fontSize: 16, fontWeight: '800', marginRight: 10 },
+    moveDone: { backgroundColor: t.accent, borderRadius: 18, height: 36, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
+    moveDoneText: { color: t.onAccent, fontSize: 14, fontWeight: '800' },
+    moveBtn: { width: 52, height: 52, borderRadius: 26, backgroundColor: t.track, alignItems: 'center', justifyContent: 'center' },
+    moveInput: {
+      minWidth: 64,
+      height: 44,
+      borderRadius: 12,
+      backgroundColor: t.bg,
+      color: t.text,
+      fontSize: 20,
+      fontWeight: '800',
+      textAlign: 'center',
+      paddingVertical: 0,
+      paddingHorizontal: 8,
+    },
+    moveHint: { color: t.muted, fontSize: 12, textAlign: 'center', marginTop: 10 },
     sheet: { backgroundColor: t.bg, borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingTop: 10 },
     handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: t.track, marginBottom: 12 },
     sheetTitle: { color: t.text, fontSize: 18, fontWeight: '800', paddingHorizontal: 20 },
