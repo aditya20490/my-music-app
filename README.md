@@ -57,6 +57,7 @@ Owner GitHub: `aditya20490`. Music Plus (APK `com.mymusic.plus`) is built ONLY b
 | Share/delete/blur native helpers | `src/songTools.js` (+ native `SongToolsModule.kt`). Everything shared goes out as a DOCUMENT (generic MIME type, so WhatsApp does not shrink pictures or refuse songs over 16 MB); card pictures are saved straight into `Download/`. `deleteSongFile` checks the file name behind the song id before Android's confirm box. |
 | File sizes for sorting | `src/sizes.js` |
 | First-run "Preparing" screen | `src/PrepScreen.js`, `src/firstRun.js` |
+| First-run welcome tour (9 interactive pages, shown once right after the Preparing screen; Skip in the corner; flag `mm_onboard_done_v1`; the + / New button stays hidden while it is up because `fabMode` is `none`) | `src/Onboarding.js`, wired in `App.js` (`onboard`, `onboardSeenRef`, `onboardBackRef`) |
 | Slide bar on right edge | `src/FastScroll.js` |
 | Sorting, grouping, lyric parsing helpers | `src/utils.js` |
 
