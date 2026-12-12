@@ -1861,7 +1861,9 @@ function MusicApp({ settings, updateSettings }) {
           </View>
           {/* The row of pages: the open one in the middle, the previous and next one already drawn at its sides */}
           <View style={{ flex: 1, overflow: 'hidden' }} {...swipePan.panHandlers}>
-            <Animated.View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: width, transform: [{ translateX: pageX }] }}>
+            <Animated.View
+              style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: width * Math.max(1, swipeList.length), transform: [{ translateX: pageX }] }}
+            >
               {swipePages.map((pg) => (
                 <View
                   key={pg.g.key}
