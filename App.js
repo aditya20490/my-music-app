@@ -104,7 +104,8 @@ function TabBar({ items, value, onChange }) {
 }
 
 // Mixes a list into a random order. If firstId is given, that song goes first.
-function shuffleList(list, firstId) {
+// If avoidFirstId is given (the song that just played), the new order never starts with it.
+function shuffleList(list, firstId, avoidFirstId) {
   const arr = list.slice();
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -118,6 +119,11 @@ function shuffleList(list, firstId) {
       const item = arr.splice(at, 1)[0];
       arr.unshift(item);
     }
+  } else if (avoidFirstId !== null && avoidFirstId !== undefined && arr.length > 1 && arr[0].id === avoidFirstId) {
+    const j = 1 + Math.floor(Math.random() * (arr.length - 1));
+    const tmp = arr[0];
+    arr[0] = arr[j];
+    arr[j] = tmp;
   }
   return arr;
 }
@@ -1163,7 +1169,8 @@ function MusicApp({ settings, updateSettings }) {
 
   function togglePlay() {
     if (!current) {
-      playList(songList, false);
+      // nothing is loaded yet: start like the shuffle button says (shuffle stays on, a random first song)
+      playList(songList, !!settings.shuffle);
       return;
     }
     if (status.playing) {
@@ -1184,6 +1191,13 @@ function MusicApp({ settings, updateSettings }) {
     let nextIdx = currentIndex + 1;
     if (nextIdx >= queue.length) {
       if (settings.repeat === 'all' || !auto) {
+        if (settings.shuffle && queue.length > 1) {
+          // End of a shuffled round: mix again (a fresh random order, never starting with the song that just played),
+          // instead of repeating the same order over and over
+          const last = queue[currentIndex];
+          playAt(shuffleList(queue, null, last ? last.id : null), 0);
+          return;
+        }
         nextIdx = 0;
       } else {
         player.pause();
