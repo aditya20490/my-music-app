@@ -63,6 +63,7 @@ import { buildMixes } from './src/foryou/engine';
 import { MixTile, ForYouHeader } from './src/foryou/ForYouUI';
 import * as FirstRun from './src/firstRun';
 import PrepScreen from './src/PrepScreen';
+import Onboarding, { isOnboardingDone } from './src/Onboarding';
 
 // Lets the phone's media notification / island control the player, even with the screen off
 TrackPlayer.registerPlaybackService(() => Engine.playbackService);
@@ -162,6 +163,9 @@ function MusicApp({ settings, updateSettings }) {
   const [firstRun, setFirstRun] = useState(false); // true only the very first time: shows the Preparing screen
   const [prepPhase, setPrepPhase] = useState('find'); // find | read | finish
   const firstRunRef = useRef(false);
+  const [onboard, setOnboard] = useState(false); // true while the first-time welcome tour is on screen (after the Preparing screen)
+  const onboardSeenRef = useRef(true); // true = the tour was already shown, so it never shows again
+  const onboardBackRef = useRef(null); // the tour's own back-button handler
 
   const originalRef = useRef([]); // the song order before shuffle was turned on
   const scanRef = useRef(0);
@@ -259,7 +263,7 @@ function MusicApp({ settings, updateSettings }) {
 
   // The floating button of the build (bottom right) is only for the Songs tab ('plus'), turns into "New" on the Playlists tab,
   // and is gone on every other screen (an opened playlist, For You, Favourites, picking songs ...)
-  const fabMode = firstRun || picking || openGroup ? 'none' : tab === 'songs' ? 'plus' : tab === 'playlists' ? 'new' : 'none';
+  const fabMode = firstRun || onboard || picking || openGroup ? 'none' : tab === 'songs' ? 'plus' : tab === 'playlists' ? 'new' : 'none';
   useEffect(() => {
     try {
       global.__musicFabMode = fabMode;
@@ -301,6 +305,7 @@ function MusicApp({ settings, updateSettings }) {
       try {
         const need = await FirstRun.needsSetup();
         firstRunRef.current = need;
+        if (need) onboardSeenRef.current = await isOnboardingDone();
         setFirstRun(need);
       } catch (e) {}
       await ensurePermission();
@@ -346,6 +351,11 @@ function MusicApp({ settings, updateSettings }) {
   // closes the playlist page, or undoes the current search (clears the search and goes back to the normal home screen)
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (onboard) {
+        if (onboardBackRef.current) onboardBackRef.current();
+        else setOnboard(false);
+        return true;
+      }
       if (sheetOpen) {
         setSheetOpen(false);
         return true;
@@ -376,7 +386,7 @@ function MusicApp({ settings, updateSettings }) {
       return false;
     });
     return () => sub.remove();
-  }, [openGroup, picking, sheetOpen, query, dismissSearch, moveId]);
+  }, [openGroup, picking, sheetOpen, query, dismissSearch, moveId, onboard]);
 
   async function ensurePermission() {
     try {
@@ -400,6 +410,7 @@ function MusicApp({ settings, updateSettings }) {
     firstRunRef.current = false;
     if (save) FirstRun.markSetupDone();
     setFirstRun(false);
+    if (!onboardSeenRef.current) setOnboard(true); // the welcome tour comes right after the Preparing screen
   }
 
   async function loadSongs() {
@@ -1803,7 +1814,7 @@ function MusicApp({ settings, updateSettings }) {
       </Animated.View>
 
       {/* Only in the plain player (without the tools button of the build): a small New pill on the Playlists tab */}
-      {tab === 'playlists' && !openGroup && !picking && !firstRun && !(global && global.__musicToolsFab) ? (
+      {tab === 'playlists' && !openGroup && !picking && !firstRun && !onboard && !(global && global.__musicToolsFab) ? (
         <TouchableOpacity
           onPress={() => startNewPlaylist([])}
           activeOpacity={0.85}
@@ -2094,6 +2105,18 @@ function MusicApp({ settings, updateSettings }) {
 
       {/* First time only: covers the app while the songs are read, then fades away */}
       <PrepScreen visible={firstRun} phase={prepPhase} done={scan ? scan.done : 0} total={scan ? scan.total : 0} />
+
+      {/* First time only, right after the Preparing screen: the welcome tour (the + / New button stays hidden meanwhile) */}
+      {onboard ? (
+        <Onboarding
+          songCount={songs.length}
+          backRef={onboardBackRef}
+          onDone={() => {
+            onboardSeenRef.current = true;
+            setOnboard(false);
+          }}
+        />
+      ) : null}
     </LinearGradient>
   );
 }
