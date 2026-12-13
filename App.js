@@ -64,6 +64,7 @@ import { MixTile, ForYouHeader } from './src/foryou/ForYouUI';
 import * as FirstRun from './src/firstRun';
 import PrepScreen from './src/PrepScreen';
 import Onboarding, { isOnboardingDone } from './src/Onboarding';
+import { tr, setLanguage } from './src/i18n';
 
 // Lets the phone's media notification / island control the player, even with the screen off
 TrackPlayer.registerPlaybackService(() => Engine.playbackService);
@@ -94,7 +95,7 @@ function TabBar({ items, value, onChange }) {
             activeOpacity={0.8}
           >
             <Text style={[s.segText, { fontSize: 12 }, on && { color: t.onAccent }]} numberOfLines={1}>
-              {it.label}
+              {tr(it.label)}
             </Text>
           </TouchableOpacity>
         );
@@ -1613,7 +1614,7 @@ function MusicApp({ settings, updateSettings }) {
         <TextInput
           ref={headerSearchRef}
           style={s.searchInput}
-          placeholder="Search songs, artists, albums"
+          placeholder={tr("Search songs, artists, albums")}
           placeholderTextColor={t.muted}
           value={query}
           onChangeText={setQuery}
@@ -1803,7 +1804,7 @@ function MusicApp({ settings, updateSettings }) {
           <TextInput
             ref={barSearchRef}
             style={s.searchInput}
-            placeholder="Search songs, artists, albums"
+            placeholder={tr("Search songs, artists, albums")}
             placeholderTextColor={t.muted}
             value={query}
             onChangeText={setQuery}
@@ -2053,6 +2054,10 @@ function MusicApp({ settings, updateSettings }) {
         onEdit={(sg) => setEditSong(sg)}
         volume={volumeRef.current}
         onVolume={setVolume}
+        miniGames={settings.miniGames !== false}
+        gameLevel={settings.miniGameLevel}
+        gameOffset={settings.miniGameOffset}
+        onGameSettings={updateSettings}
       />
 
       <EditSong
@@ -2147,10 +2152,14 @@ function Root() {
   }, []);
 
   const themeId = settings ? settings.theme : 'dark';
+  // The app language is set before anything draws. A new language also makes a new context value,
+  // so every screen that uses the theme draws itself again with the new texts.
+  const langId = settings && settings.language ? settings.language : 'en';
+  setLanguage(langId);
   const ctx = useMemo(() => {
     const theme = getTheme(themeId);
-    return { t: theme, s: makeStyles(theme) };
-  }, [themeId]);
+    return { t: theme, s: makeStyles(theme), lang: langId };
+  }, [themeId, langId]);
 
   const updateSettings = useCallback((patch) => {
     const next = { ...settingsRef.current, ...patch };
