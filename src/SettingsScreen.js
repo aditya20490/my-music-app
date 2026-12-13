@@ -746,11 +746,11 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
                 </Section>
               ) : null}
 
-              <Section title="Mini games" footer="Piano Tiles for the song that is playing. Swipe up from the bottom of the player to open it.">
+              <Section title="Mini games" footer="Piano Tiles, Tic Tac Toe and Snake. Scroll down on the player to find them.">
                 <Row
                   icon="musical-note"
                   tint="#34C759"
-                  title={tr('Piano Tiles')}
+                  title={tr('Mini games')}
                   subtitle={miniOn ? tr('On') : tr('Off')}
                   right={<Toggle value={miniOn} />}
                   kind="tap"
