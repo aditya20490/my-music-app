@@ -236,6 +236,21 @@ export default function NowPlaying({
   const [glow, setGlow] = useState(GLOW_DEFAULT); // the glowing background (style and color)
   const [glowPanel, setGlowPanel] = useState(false);
   const [gameOpen, setGameOpen] = useState(false); // the Piano Tiles page (swipe up from the handle at the bottom)
+  // The Piano Tiles handle at the bottom: swipe up on it (or tap it) to open the game.
+  // It has its own small touch area, so swipe up / down for volume and lyrics everywhere else keeps working.
+  const gameOpener = useRef(() => {});
+  gameOpener.current = () => setGameOpen(true);
+  const handlePan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: (e, g) => {
+        const tap = Math.abs(g.dx) < 10 && Math.abs(g.dy) < 10;
+        if (g.dy < -36 || tap) gameOpener.current();
+      },
+    })
+  ).current;
   const [heavy, setHeavy] = useState(false); // true once the opening animation is done: now the heavy parts may load
   const glowRef = useRef(GLOW_DEFAULT);
 
@@ -645,21 +660,6 @@ export default function NowPlaying({
     );
   }
 
-  // The Piano Tiles handle at the bottom: swipe up on it (or tap it) to open the game.
-  // It has its own small touch area, so swipe up / down for volume and lyrics everywhere else keeps working.
-  const gameOpener = useRef(() => {});
-  gameOpener.current = () => setGameOpen(true);
-  const handlePan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderRelease: (e, g) => {
-        const tap = Math.abs(g.dx) < 10 && Math.abs(g.dy) < 10;
-        if (g.dy < -36 || tap) gameOpener.current();
-      },
-    })
-  ).current;
   const showHandle = miniGames !== false && !!song && !lyrFull;
 
   const playBtn = (
