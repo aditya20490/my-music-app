@@ -31,6 +31,8 @@ import { CoverShow, CoverSheet, useCovers, usePin } from './CoverShow';
 import { fetchLyrics, fetchDetails } from './library';
 import { formatTime, parseLyrics, lyricIndexAt } from './utils';
 import * as Engine from './audioEngine';
+import PianoTiles from './PianoTiles';
+import { tr } from './i18n';
 import { GlowBackground, GLOW_DEFAULT, GLOW_STYLES, GLOW_COLORS, loadGlow, saveGlow } from './PlayerGlow';
 
 let FS = null;
@@ -211,6 +213,10 @@ export default function NowPlaying({
   onVolume,
   versions,
   onPickVersion,
+  miniGames,
+  gameLevel,
+  gameOffset,
+  onGameSettings,
 }) {
   const { t, s } = useTheme();
   const insets = useSafeAreaInsets();
@@ -229,6 +235,7 @@ export default function NowPlaying({
   const [eset, setEset] = useState(() => Engine.getEightSettings());
   const [glow, setGlow] = useState(GLOW_DEFAULT); // the glowing background (style and color)
   const [glowPanel, setGlowPanel] = useState(false);
+  const [gameOpen, setGameOpen] = useState(false); // the Piano Tiles page (swipe up from the handle at the bottom)
   const [heavy, setHeavy] = useState(false); // true once the opening animation is done: now the heavy parts may load
   const glowRef = useRef(GLOW_DEFAULT);
 
@@ -292,6 +299,7 @@ export default function NowPlaying({
       pendingOpen.current = false;
       startQueued.current = false;
       setHeavy(false);
+      setGameOpen(false);
       return undefined;
     }
     closing.current = false;
@@ -637,6 +645,23 @@ export default function NowPlaying({
     );
   }
 
+  // The Piano Tiles handle at the bottom: swipe up on it (or tap it) to open the game.
+  // It has its own small touch area, so swipe up / down for volume and lyrics everywhere else keeps working.
+  const gameOpener = useRef(() => {});
+  gameOpener.current = () => setGameOpen(true);
+  const handlePan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: (e, g) => {
+        const tap = Math.abs(g.dx) < 10 && Math.abs(g.dy) < 10;
+        if (g.dy < -36 || tap) gameOpener.current();
+      },
+    })
+  ).current;
+  const showHandle = miniGames !== false && !!song && !lyrFull;
+
   const playBtn = (
     <TouchableOpacity onPress={onTogglePlay} activeOpacity={0.85}>
       <LinearGradient colors={[t.accent, t.accent2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.bigPlay}>
@@ -646,9 +671,9 @@ export default function NowPlaying({
   );
 
   const tabs = [
-    { key: 'player', icon: 'image', label: 'Cover' },
-    { key: 'lyrics', icon: 'document-text', label: 'Lyrics' },
-    { key: 'info', icon: 'information-circle', label: 'Info' },
+    { key: 'player', icon: 'image', label: tr('Cover') },
+    { key: 'lyrics', icon: 'document-text', label: tr('Lyrics') },
+    { key: 'info', icon: 'information-circle', label: tr('Info') },
   ];
 
   return (
@@ -657,7 +682,8 @@ export default function NowPlaying({
       transparent
       animationType="none"
       onRequestClose={() => {
-        if (lyrFull) setLyrFull(false);
+        if (gameOpen) setGameOpen(false);
+        else if (lyrFull) setLyrFull(false);
         else if (coverPanel) setCoverPanel(false);
         else if (verPanel) setVerPanel(false);
         else if (glowPanel) setGlowPanel(false);
@@ -671,7 +697,7 @@ export default function NowPlaying({
       <Animated.View style={{ flex: 1, opacity: bgOp, backgroundColor: '#FFFFFF' }} renderToHardwareTextureAndroid={page === 'player' && !coverReady}>
       <LinearGradient
         colors={[t.bgTop, t.bg, t.bg]}
-        style={[s.full, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}
+        style={[s.full, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 + (showHandle ? 22 : 0) }]}
       >
         {/* The glowing background: behind everything, never blocks touches. It loads after the opening animation and fades in. */}
         {heavy ? (
@@ -698,7 +724,7 @@ export default function NowPlaying({
               <Ionicons name="chevron-down" size={30} color={t.text} />
             </TouchableOpacity>
           </View>
-          <Text style={s.fullTopTitle}>Now Playing</Text>
+          <Text style={s.fullTopTitle}>{tr('Now Playing')}</Text>
           <View style={{ width: 88, flexDirection: 'row', justifyContent: 'flex-end' }}>
             <TouchableOpacity onPress={() => setGlowPanel(true)} style={s.fullTopBtn}>
               <View
@@ -1311,9 +1337,35 @@ export default function NowPlaying({
             </View>
           </View>
         ) : null}
+        {showHandle ? (
+          <View
+            {...handlePan.panHandlers}
+            style={{ position: 'absolute', alignSelf: 'center', bottom: insets.bottom + 2, width: 170, height: 30, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, height: 24, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)' }}>
+              <Ionicons name="chevron-up" size={14} color={t.muted} />
+              <Text style={{ color: t.muted, fontSize: 11, fontWeight: '700', marginLeft: 4 }}>{tr('Piano Tiles')}</Text>
+            </View>
+          </View>
+        ) : null}
       </LinearGradient>
       </Animated.View>
       {floating}
+      {gameOpen && song ? (
+        <PianoTiles
+          song={song}
+          playing={playing}
+          currentTime={currentTime}
+          duration={duration}
+          level={gameLevel}
+          onLevel={(lv) => onGameSettings && onGameSettings({ miniGameLevel: lv })}
+          offset={gameOffset}
+          onOffset={(ms) => onGameSettings && onGameSettings({ miniGameOffset: ms })}
+          onSeek={onSeek}
+          onTogglePlay={onTogglePlay}
+          onClose={() => setGameOpen(false)}
+        />
+      ) : null}
       </View>
     </Modal>
   );
