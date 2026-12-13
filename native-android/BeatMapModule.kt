@@ -19,8 +19,10 @@ import kotlin.math.sqrt
 // Listens to a song file once and finds WHERE the beats / notes are (used by the Piano Tiles mini game, so every song
 // gets its own level). It never plays anything and never changes the file.
 //
-// analyze(uri) resolves { bpm, durationMs, onsets: [timeMs, strength 0..1, band 0|1|2, timeMs, strength, band, ...] }
+// analyze(uri) resolves { bpm, durationMs, stride: 5, onsets: [timeMs, strength 0..1, band 0|1|2, pitch, sustainMs, timeMs, ...] }
 //   band: 0 = bass / drums, 1 = middle (voice, guitar, piano), 2 = high (hi-hats, bells, s sounds)
+//   pitch: the note that is heard right after the hit, as a MIDI number (69 = A4), 0 when no clear note was found
+//   sustainMs: how long the sound keeps ringing before it fades to half (used for the long "hold" tiles)
 class BeatMapModule(private val ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ctx) {
   @Volatile
   private var gen = 0
@@ -41,6 +43,7 @@ class BeatMapModule(private val ctx: ReactApplicationContext) : ReactContextBase
             val map = Arguments.createMap()
             map.putDouble("bpm", r.bpm)
             map.putDouble("durationMs", r.durationMs)
+            map.putInt("stride", 5)
             val arr = Arguments.createArray()
             for (v in r.onsets) arr.pushDouble(v)
             map.putArray("onsets", arr)
@@ -64,6 +67,51 @@ class BeatMapModule(private val ctx: ReactApplicationContext) : ReactContextBase
 class BeatResult(val bpm: Double, val durationMs: Double, val onsets: DoubleArray)
 
 object BeatMapAnalyzer {
+  // Finds the pitch (MIDI number) of the sound in x[s until s + w], 0.0 when it is noise / many notes at once.
+  // Method: "how well does the sound repeat itself after `lag` samples" (YIN), lags for 90 Hz .. 1000 Hz.
+  private fun estimatePitch(x: FloatArray, s: Int, w: Int, lagMin: Int, lagMax: Int, sr: Double): Double {
+    val d = DoubleArray(lagMax + 1)
+    for (lag in 1..lagMax) {
+      var sum = 0.0
+      for (i in 0 until w) {
+        val diff = (x[s + i] - x[s + i + lag]).toDouble()
+        sum += diff * diff
+      }
+      d[lag] = sum
+    }
+    val dn = DoubleArray(lagMax + 1)
+    dn[0] = 1.0
+    var run = 0.0
+    for (lag in 1..lagMax) {
+      run += d[lag]
+      dn[lag] = if (run > 0.0) d[lag] * lag / run else 1.0
+    }
+    var best = -1
+    var lag = lagMin
+    while (lag <= lagMax) {
+      if (dn[lag] < 0.2) {
+        while (lag + 1 <= lagMax && dn[lag + 1] < dn[lag]) lag += 1
+        best = lag
+        break
+      }
+      lag += 1
+    }
+    if (best < 0) {
+      var mn = 1.0e9
+      var mi = -1
+      for (l in lagMin..lagMax) {
+        if (dn[l] < mn) {
+          mn = dn[l]
+          mi = l
+        }
+      }
+      if (mi > 0 && mn < 0.35) best = mi
+    }
+    if (best < 0) return 0.0
+    val f = sr / best
+    return 69.0 + 12.0 * ln(f / 440.0) / ln(2.0)
+  }
+
   // returns null when cancelled
   fun run(ctx: ReactApplicationContext, uri: String, cancelled: () -> Boolean): BeatResult? {
     val extractor = MediaExtractor()
@@ -106,6 +154,11 @@ object BeatMapAnalyzer {
       val midE = ArrayList<Float>()
       val highE = ArrayList<Float>()
       var totalSamples = 0L
+      // a copy of the song at a quarter of the sample rate, used to find the pitch of each hit
+      var dec = FloatArray(1 shl 20)
+      var decN = 0
+      var dSum = 0f
+      var dCnt = 0
 
       val info = MediaCodec.BufferInfo()
       var inputDone = false
@@ -154,6 +207,17 @@ object BeatMapAnalyzer {
               }
               p += ch
               m /= ch
+              dSum += m
+              dCnt += 1
+              if (dCnt == 4) {
+                if (decN < 8000000) {
+                  if (decN == dec.size) dec = dec.copyOf(dec.size * 2)
+                  dec[decN] = dSum / 4f
+                  decN += 1
+                }
+                dSum = 0f
+                dCnt = 0
+              }
               lp1 += a1 * (m - lp1)
               lp2 += a2 * (m - lp2)
               val low = lp1
@@ -221,6 +285,7 @@ object BeatMapAnalyzer {
       val peaks = ArrayList<Double>()
       val strengths = ArrayList<Double>()
       val bands = ArrayList<Double>()
+      val peakFrames = ArrayList<Int>()
       val win = 6
       val avgWin = 40
       var i = 2
@@ -256,6 +321,7 @@ object BeatMapAnalyzer {
               peaks.add(i * hopMs)
               strengths.add(min(1.0, (v / p95).toDouble()))
               bands.add(best.toDouble())
+              peakFrames.add(i)
             }
           }
         }
@@ -288,11 +354,42 @@ object BeatMapAnalyzer {
         if (bestLag > 0) bpm = 60000.0 / (bestLag * hopMs)
       }
 
-      val out = DoubleArray(peaks.size * 3)
+      // pitch of every hit (the note that follows it) and how long it keeps ringing
+      val srD = sr / 4.0
+      val w = 1024
+      val lagMin = max(2, (srD / 1000.0).toInt())
+      val lagMax = min(w / 2 - 1, (srD / 90.0).toInt())
+      val maxHoldFrames = (4000.0 / hopMs).toInt()
+      val rms = FloatArray(n)
+      for (k in 0 until n) rms[k] = sqrt(lowE[k] * lowE[k] + midE[k] * midE[k] + highE[k] * highE[k])
+
+      val out = DoubleArray(peaks.size * 5)
       for (q in 0 until peaks.size) {
-        out[q * 3] = peaks[q]
-        out[q * 3 + 1] = strengths[q]
-        out[q * 3 + 2] = bands[q]
+        if (cancelled()) return null
+        val fi = peakFrames[q]
+        var pitch = 0.0
+        val startS = ((peaks[q] + 20.0) * srD / 1000.0).toInt()
+        if (startS >= 0 && lagMax > lagMin + 2 && startS + w + lagMax + 1 < decN) {
+          pitch = estimatePitch(dec, startS, w, lagMin, lagMax, srD)
+        }
+        // sustain: until the sound falls to half of its level, or the next hit of the same band
+        var ref = 0f
+        for (j in fi..min(n - 1, fi + 4)) ref = max(ref, rms[j])
+        var stop = min(n - 1, fi + maxHoldFrames)
+        for (q2 in q + 1 until peaks.size) {
+          if (bands[q2] == bands[q]) {
+            stop = min(stop, peakFrames[q2] - 1)
+            break
+          }
+          if (peakFrames[q2] > fi + maxHoldFrames) break
+        }
+        var end = min(stop, fi + 4)
+        while (end < stop && rms[end] > 0.5f * ref) end += 1
+        out[q * 5] = peaks[q]
+        out[q * 5 + 1] = strengths[q]
+        out[q * 5 + 2] = bands[q]
+        out[q * 5 + 3] = pitch
+        out[q * 5 + 4] = max(0.0, (end - fi) * hopMs)
       }
       return BeatResult(bpm, durMs, out)
     } finally {
