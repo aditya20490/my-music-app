@@ -32,6 +32,7 @@ import { fetchLyrics, fetchDetails } from './library';
 import { formatTime, parseLyrics, lyricIndexAt } from './utils';
 import * as Engine from './audioEngine';
 import PianoTiles from './PianoTiles';
+import { MiniGamesArea, TicTacToe, Snake } from './MiniGames';
 import { tr } from './i18n';
 import { GlowBackground, GLOW_DEFAULT, GLOW_STYLES, GLOW_COLORS, loadGlow, saveGlow } from './PlayerGlow';
 
@@ -235,22 +236,9 @@ export default function NowPlaying({
   const [eset, setEset] = useState(() => Engine.getEightSettings());
   const [glow, setGlow] = useState(GLOW_DEFAULT); // the glowing background (style and color)
   const [glowPanel, setGlowPanel] = useState(false);
-  const [gameOpen, setGameOpen] = useState(false); // the Piano Tiles page (swipe up from the handle at the bottom)
-  // The Piano Tiles handle at the bottom: swipe up on it (or tap it) to open the game.
-  // It has its own small touch area, so swipe up / down for volume and lyrics everywhere else keeps working.
-  const gameOpener = useRef(() => {});
-  gameOpener.current = () => setGameOpen(true);
-  const handlePan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderRelease: (e, g) => {
-        const tap = Math.abs(g.dx) < 10 && Math.abs(g.dy) < 10;
-        if (g.dy < -36 || tap) gameOpener.current();
-      },
-    })
-  ).current;
+  const [game, setGame] = useState(null); // the mini game that is open: 'tiles' | 'tictactoe' | 'snake'
+  const bodyScroll = useRef(null);
+  const [vpH, setVpH] = useState(0); // height of the visible part of the player: the player is exactly this tall, the games start below it
   const [heavy, setHeavy] = useState(false); // true once the opening animation is done: now the heavy parts may load
   const glowRef = useRef(GLOW_DEFAULT);
 
@@ -314,7 +302,8 @@ export default function NowPlaying({
       pendingOpen.current = false;
       startQueued.current = false;
       setHeavy(false);
-      setGameOpen(false);
+      setGame(null);
+      if (bodyScroll.current) bodyScroll.current.scrollTo({ y: 0, animated: false });
       return undefined;
     }
     closing.current = false;
@@ -472,11 +461,7 @@ export default function NowPlaying({
           axis.current = 'h';
           return true;
         }
-        if (pageRef.current === 'player' && ady > 14 && ady > adx * 1.3) {
-          axis.current = 'v';
-          return true;
-        }
-        return false;
+        return false; // up / down is the plain scroll of the player, it reaches the mini games
       },
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
@@ -660,7 +645,7 @@ export default function NowPlaying({
     );
   }
 
-  const showHandle = miniGames !== false && !!song && !lyrFull;
+  const gamesOn = miniGames !== false && !!song && !lyrFull;
 
   const playBtn = (
     <TouchableOpacity onPress={onTogglePlay} activeOpacity={0.85}>
@@ -682,7 +667,7 @@ export default function NowPlaying({
       transparent
       animationType="none"
       onRequestClose={() => {
-        if (gameOpen) setGameOpen(false);
+        if (game) setGame(null);
         else if (lyrFull) setLyrFull(false);
         else if (coverPanel) setCoverPanel(false);
         else if (verPanel) setVerPanel(false);
@@ -697,7 +682,7 @@ export default function NowPlaying({
       <Animated.View style={{ flex: 1, opacity: bgOp, backgroundColor: '#FFFFFF' }} renderToHardwareTextureAndroid={page === 'player' && !coverReady}>
       <LinearGradient
         colors={[t.bgTop, t.bg, t.bg]}
-        style={[s.full, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 + (showHandle ? 22 : 0) }]}
+        style={[s.full, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}
       >
         {/* The glowing background: behind everything, never blocks touches. It loads after the opening animation and fades in. */}
         {heavy ? (
@@ -753,6 +738,23 @@ export default function NowPlaying({
         </View>
         ) : null}
 
+        {/* One plain scroll: the player (exactly one screen tall, nothing on it changed) and, below it, the mini games.
+            No bounce, no stretch, no snapping: it just scrolls. */}
+        <ScrollView
+          ref={bodyScroll}
+          style={{ flex: 1 }}
+          bounces={false}
+          overScrollMode="never"
+          alwaysBounceVertical={false}
+          showsVerticalScrollIndicator={false}
+          scrollEnabled={gamesOn && page === 'player'}
+          nestedScrollEnabled
+          onLayout={(e) => {
+            const h = Math.round(e.nativeEvent.layout.height);
+            if (h > 0 && h !== vpH) setVpH(h);
+          }}
+        >
+        <View style={{ height: vpH || Math.max(320, height - insets.top - insets.bottom - 150) }}>
         {/* The card: cover / lyrics / info plus the song name. It slides when you swipe left or right. */}
         <Animated.View style={{ flex: 1, opacity: cardOpacity, transform: [{ translateX: tx }] }} {...pan.panHandlers}>
           <View style={s.pageArea}>
@@ -1037,6 +1039,9 @@ export default function NowPlaying({
           })}
         </View>
         ) : null}
+        </View>
+        {gamesOn && page === 'player' ? <MiniGamesArea song={song} onOpen={setGame} minHeight={Math.round(vpH * 0.8)} /> : null}
+        </ScrollView>
         </Animated.View>
 
         {/* Cover sheet: hold the cover to choose which of the covers inside the song is shown */}
@@ -1337,21 +1342,10 @@ export default function NowPlaying({
             </View>
           </View>
         ) : null}
-        {showHandle ? (
-          <View
-            {...handlePan.panHandlers}
-            style={{ position: 'absolute', alignSelf: 'center', bottom: insets.bottom + 2, width: 170, height: 30, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, height: 24, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)' }}>
-              <Ionicons name="chevron-up" size={14} color={t.muted} />
-              <Text style={{ color: t.muted, fontSize: 11, fontWeight: '700', marginLeft: 4 }}>{tr('Piano Tiles')}</Text>
-            </View>
-          </View>
-        ) : null}
       </LinearGradient>
       </Animated.View>
       {floating}
-      {gameOpen && song ? (
+      {game === 'tiles' && song ? (
         <PianoTiles
           song={song}
           playing={playing}
@@ -1363,9 +1357,11 @@ export default function NowPlaying({
           onOffset={(ms) => onGameSettings && onGameSettings({ miniGameOffset: ms })}
           onSeek={onSeek}
           onTogglePlay={onTogglePlay}
-          onClose={() => setGameOpen(false)}
+          onClose={() => setGame(null)}
         />
       ) : null}
+      {game === 'tictactoe' ? <TicTacToe onClose={() => setGame(null)} /> : null}
+      {game === 'snake' ? <Snake onClose={() => setGame(null)} /> : null}
       </View>
     </Modal>
   );
