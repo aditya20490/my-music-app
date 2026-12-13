@@ -21,6 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme, THEMES, getTheme } from './theme';
 import { SORT_MODES } from './utils';
+import { tr, LANGUAGES, languageName } from './i18n';
 import { exportLibrary, saveExport, fmtBytes, fmtClock, fmtInt, EXPORT_AVAILABLE } from './exportLibrary';
 
 // ---------- tiny haptics (the app had no helper, so this is one) ----------
@@ -119,12 +120,12 @@ function Section({ title, children, footer }) {
             marginLeft: 22,
           }}
         >
-          {title}
+          {tr(title)}
         </Text>
       ) : null}
       <View style={{ marginHorizontal: 16, borderRadius: 18, backgroundColor: t.card, overflow: 'hidden' }}>{children}</View>
       {footer ? (
-        <Text style={{ color: t.muted, fontSize: 12.5, lineHeight: 17, marginTop: 8, marginHorizontal: 22 }}>{footer}</Text>
+        <Text style={{ color: t.muted, fontSize: 12.5, lineHeight: 17, marginTop: 8, marginHorizontal: 22 }}>{tr(footer)}</Text>
       ) : null}
     </View>
   );
@@ -228,7 +229,7 @@ function BigButton({ label, icon, onPress, kind = 'tap', secondary, danger }) {
       }}
     >
       {icon ? <Ionicons name={icon} size={20} color={fg} style={{ marginRight: 8 }} /> : null}
-      <Text style={{ color: fg, fontSize: 16, fontWeight: '800' }}>{label}</Text>
+      <Text style={{ color: fg, fontSize: 16, fontWeight: '800' }}>{tr(label)}</Text>
     </Press>
   );
 }
@@ -519,6 +520,7 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
 
   const [exportOpen, setExportOpen] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
+  const [langOpen, setLangOpen] = useState(false);
   const ex = useExport(songs, sizes);
   const exRef = useRef(ex);
   exRef.current = ex;
@@ -610,6 +612,9 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
 
   const themeNow = getTheme(settings.theme).id;
   const islandOn = settings.island !== false;
+  const miniOn = settings.miniGames !== false;
+  const miniLevel = settings.miniGameLevel || 'normal';
+  const langNow = settings.language || 'en';
   const songCount = songs ? songs.length : info.songCount;
 
   const lines = [
@@ -658,7 +663,7 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
                   transform: [{ translateY: bigTitleY }],
                 }}
               >
-                Settings
+                {tr('Settings')}
               </Animated.Text>
 
               <Section title="Sorting" footer="How the song list is ordered on the home screen.">
@@ -667,7 +672,7 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
                     key={m.key}
                     icon={i === 0 ? 'swap-vertical' : undefined}
                     tint="#FF9F0A"
-                    title={m.label}
+                    title={tr(m.label)}
                     right={<Check on={sortMode === m.key} />}
                     onPress={() => onChange({ sort: m.key })}
                     last={i === SORT_MODES.length - 1}
@@ -712,8 +717,8 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
                 <Row
                   icon="radio-button-on"
                   tint="#30B0C7"
-                  title="Dynamic Island"
-                  subtitle={islandOn ? 'On' : 'Off'}
+                  title={tr('Dynamic Island')}
+                  subtitle={islandOn ? tr('On') : tr('Off')}
                   right={<Toggle value={islandOn} />}
                   kind="tap"
                   onPress={() => onChange({ island: !islandOn })}
@@ -732,7 +737,7 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
                       subtitle={g.sub || undefined}
                       right={
                         <Press onPress={() => onUnhide(g.key)} kind="tap" scaleTo={0.9} style={{ paddingHorizontal: 12, paddingVertical: 6 }}>
-                          <Text style={{ color: t.accent, fontWeight: '800', fontSize: 14.5 }}>Show</Text>
+                          <Text style={{ color: t.accent, fontWeight: '800', fontSize: 14.5 }}>{tr('Show')}</Text>
                         </Press>
                       }
                       last={i === hiddenAlbums.length - 1}
@@ -741,12 +746,87 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
                 </Section>
               ) : null}
 
+              <Section title="Mini games" footer="Piano Tiles for the song that is playing. Swipe up from the bottom of the player to open it.">
+                <Row
+                  icon="musical-note"
+                  tint="#34C759"
+                  title={tr('Piano Tiles')}
+                  subtitle={miniOn ? tr('On') : tr('Off')}
+                  right={<Toggle value={miniOn} />}
+                  kind="tap"
+                  onPress={() => onChange({ miniGames: !miniOn })}
+                  last={!miniOn}
+                />
+                {miniOn ? (
+                  <Row
+                    icon="speedometer"
+                    tint="#FF9F0A"
+                    title={tr('Difficulty')}
+                    right={
+                      <View style={{ flexDirection: 'row' }}>
+                        {[
+                          ['easy', 'Easy'],
+                          ['normal', 'Normal'],
+                          ['hard', 'Hard'],
+                        ].map((x) => {
+                          const on = miniLevel === x[0];
+                          return (
+                            <Press
+                              key={x[0]}
+                              onPress={() => onChange({ miniGameLevel: x[0] })}
+                              kind="tick"
+                              scaleTo={0.92}
+                              style={{
+                                marginLeft: 6,
+                                paddingHorizontal: 10,
+                                height: 30,
+                                borderRadius: 15,
+                                justifyContent: 'center',
+                                backgroundColor: on ? t.accent : t.track,
+                              }}
+                            >
+                              <Text style={{ color: on ? t.onAccent : t.text, fontSize: 12.5, fontWeight: '700' }}>{tr(x[1])}</Text>
+                            </Press>
+                          );
+                        })}
+                      </View>
+                    }
+                    last
+                  />
+                ) : null}
+              </Section>
+
+              <Section title="App language" footer="Changes the language of the menus and buttons. Parts of the app that are not translated yet stay in English.">
+                <Row
+                  icon="language"
+                  tint="#5E5CE6"
+                  title={tr('Language')}
+                  value={languageName(langNow)}
+                  chevron={langOpen ? 'chevron-up' : 'chevron-down'}
+                  onPress={() => setLangOpen(!langOpen)}
+                  last={!langOpen}
+                />
+                {langOpen
+                  ? LANGUAGES.map((lg, i) => (
+                      <Row
+                        key={lg.id}
+                        title={lg.native}
+                        subtitle={lg.id === 'en' ? undefined : lg.name}
+                        right={<Check on={langNow === lg.id} />}
+                        kind="tap"
+                        onPress={() => onChange({ language: lg.id })}
+                        last={i === LANGUAGES.length - 1}
+                      />
+                    ))
+                  : null}
+              </Section>
+
               <Section title="Library">
-                <Row icon="musical-notes" tint="#FF375F" title="Songs on this phone" value={fmtInt(info.songCount)} />
+                <Row icon="musical-notes" tint="#FF375F" title={tr('Songs on this phone')} value={fmtInt(info.songCount)} />
                 <Row
                   icon="information-circle"
                   tint="#0A84FF"
-                  title="Library info"
+                  title={tr('Library info')}
                   subtitle={'Details read for ' + fmtInt(info.withDetails) + ' of ' + fmtInt(info.songCount) + ' songs'}
                   chevron={showInfo ? 'chevron-up' : 'chevron-down'}
                   onPress={() => setShowInfo(!showInfo)}
@@ -761,15 +841,15 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
                     ))}
                   </View>
                 ) : null}
-                <Row icon="refresh" tint="#64D2FF" title="Rescan library" subtitle="Reads every song on the phone again" onPress={onRescan} kind="tap" last />
+                <Row icon="refresh" tint="#64D2FF" title={tr('Rescan library')} subtitle={tr('Reads every song on the phone again')} onPress={onRescan} kind="tap" last />
               </Section>
 
               <Section title="Data" footer="Creates a report of every song's tags, file quality and cover info, so the whole collection can be checked.">
                 <Row
                   icon="share-outline"
                   tint="#BF5AF2"
-                  title="Export Music Library (JSON)"
-                  subtitle="Tags, file info and cover info for every song"
+                  title={tr('Export Music Library (JSON)')}
+                  subtitle={tr('Tags, file info and cover info for every song')}
                   chevron
                   onPress={openExport}
                   last
@@ -786,7 +866,7 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
               <View style={{ height: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16 }}>
                 {backBtn}
                 <Animated.Text style={{ flex: 1, textAlign: 'center', color: t.text, fontSize: 17, fontWeight: '800', opacity: barTitleOp, marginRight: 40 }}>
-                  Settings
+                  {tr('Settings')}
                 </Animated.Text>
               </View>
             </View>
@@ -804,7 +884,7 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
               <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: headerH, paddingTop: insets.top, backgroundColor: t.bg }}>
                 <View style={{ height: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16 }}>
                   {backBtn}
-                  <Text style={{ flex: 1, textAlign: 'center', color: t.text, fontSize: 17, fontWeight: '800', marginRight: 40 }}>Export</Text>
+                  <Text style={{ flex: 1, textAlign: 'center', color: t.text, fontSize: 17, fontWeight: '800', marginRight: 40 }}>{tr('Export')}</Text>
                 </View>
               </View>
             </Animated.View>
