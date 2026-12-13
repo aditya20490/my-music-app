@@ -47,7 +47,9 @@ Owner GitHub: `aditya20490`. Music Plus (APK `com.mymusic.plus`) is built ONLY b
 | Album editor | `src/AlbumEditor.js` |
 | Online cover finder (iTunes) + lyrics finder (LRCLIB) | `src/Finders.js` |
 | For You mixes (engine, artist-tag enrichment via Last.fm/iTunes, taste store) | `src/foryou/engine.js`, `enrich.js`, `store.js`, `ForYouUI.js`, `config.js` |
-| Settings (sorting, theme, island, library, export) | `src/SettingsScreen.js` |
+| Settings (sorting, theme, island, Mini games on/off + difficulty, App language, library, export) | `src/SettingsScreen.js` |
+| Piano Tiles mini game: falling tiles built from the playing song's own beats (Easy / Normal / Hard, per-song best score, Sync ± for Bluetooth delay). Opened from the small "Piano Tiles" handle at the bottom of the player (swipe up on it, or tap it), because swipe up / down elsewhere on the player already means volume / lyrics. Settings: `miniGames`, `miniGameLevel`, `miniGameOffset` | `src/PianoTiles.js` (game), `src/beatmap.js` (`getBeatMap` = native analysis + cache, estimate fallback; `buildLevel` = beats to tiles), `native-android/BeatMapModule.kt`, handle + overlay in `src/NowPlaying.js` |
+| App language (setting `language`): `tr('English text')` returns the text in the chosen language, anything not in the dictionary stays English. Add a language = one block in `DICT` + one line in `LANGUAGES`. Menus, tabs, settings and the game are translated; other texts are not yet | `src/i18n.js` (`setLanguage` is called in `Root()` of `App.js`) |
 | Export library as JSON | `src/exportLibrary.js` |
 | Themes/colors; UI styles (Classic, Neumorphism) | `src/theme.js`, `src/uiStyles.js` |
 | Row/tile/seek bar/mini player components | `src/ui.js` |
@@ -68,9 +70,10 @@ All registered through `EightDPackage.kt`. Names are what JS sees in `NativeModu
 | `EightD` | `EightDModule.kt` + `EightDDsp.kt` | `start(uri,posMs,volume,playing)`, `stop`, `setPlaying`, `seekTo`, `setVolume`, `setParams(speed,intensity,room,reverb,bass,tilt)`, `tiltAvailable`, `getPosition`. Plays the same file with the 8D effect in parallel; the normal TrackPlayer keeps running muted as the clock/notification. |
 | `CoverColor` | `CoverColor.kt` | main/second color of a cover |
 | `SongTools` | `SongToolsModule.kt` | `shareSong`, `shareFiles(assetId, extraUris, title, pkg, asDocument)`, `saveToDownloads(srcPath, name, mime)`, `openInChrome(url)`, `blurTo` |
+| `BeatMap` | `BeatMapModule.kt` | `analyze(uri)` → `{bpm, durationMs, onsets:[timeMs, strength, band, ...]}` (decodes the whole file, splits bass / mid / high, finds beats), `cancel()` |
 
 ## State (AsyncStorage keys)
-`mm_edits_v1`, `mm_favs_v1`, `mm_playlists_v1`, `mm_custom_albums_v1` (old, migrated), `mm_hidden_albums_v1` (old, discarded), `mm_sizes_v1`, `mm_glow_v2`, `mm_cover_pins_v1`, `mm_setup_done_v1`, `mm_taste_v1`, `mm_artist_tags_v1`, `mm_foryou_meta_v1`, `eightd.settings.v2`. Song audio files are never modified; edits live only inside the app.
+`mm_edits_v1`, `mm_favs_v1`, `mm_playlists_v1`, `mm_custom_albums_v1` (old, migrated), `mm_hidden_albums_v1` (old, discarded), `mm_sizes_v1`, `mm_glow_v2`, `mm_cover_pins_v1`, `mm_setup_done_v1`, `mm_taste_v1`, `mm_artist_tags_v1`, `mm_foryou_meta_v1`, `eightd.settings.v2`, `mm_beatmap_v1:<songId>:<duration>` (analysed beats per song), `mm_tiles_best_v1` (Piano Tiles best scores). Song audio files are never modified; edits live only inside the app.
 
 ## Contract with Music Plus (do not break without asking)
 Super-listener's build scripts patch the **build copy** of these files by searching for exact text. If the anchor text moves, changes or is reformatted, the patch fails: "all-or-nothing" patches silently drop their feature (Karaoke button, online results on the home search) and the others stop the build. Treat these spots as frozen unless you also update the matching `patch-*.js` / `install-legal.js` in Super-listener:
