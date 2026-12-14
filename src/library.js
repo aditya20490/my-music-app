@@ -107,9 +107,7 @@ export const DEFAULT_SETTINGS = {
   dir: 'asc',
   shuffle: false,
   repeat: 'off',
-  miniGames: true, // Piano Tiles inside the player (swipe up from the bottom handle)
-  miniGameLevel: 'normal', // easy | normal | hard
-  miniGameOffset: 0, // sync correction in ms (for Bluetooth delay)
+  miniGames: true, // the Mini games area under the player (scroll down on the player)
   language: 'en', // app language, see src/i18n.js
 };
 
