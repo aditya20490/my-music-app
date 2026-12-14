@@ -2055,9 +2055,6 @@ function MusicApp({ settings, updateSettings }) {
         volume={volumeRef.current}
         onVolume={setVolume}
         miniGames={settings.miniGames !== false}
-        gameLevel={settings.miniGameLevel}
-        gameOffset={settings.miniGameOffset}
-        onGameSettings={updateSettings}
       />
 
       <EditSong
