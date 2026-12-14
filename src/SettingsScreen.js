@@ -613,7 +613,6 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
   const themeNow = getTheme(settings.theme).id;
   const islandOn = settings.island !== false;
   const miniOn = settings.miniGames !== false;
-  const miniLevel = settings.miniGameLevel || 'normal';
   const langNow = settings.language || 'en';
   const songCount = songs ? songs.length : info.songCount;
 
@@ -755,45 +754,8 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
                   right={<Toggle value={miniOn} />}
                   kind="tap"
                   onPress={() => onChange({ miniGames: !miniOn })}
-                  last={!miniOn}
+                  last
                 />
-                {miniOn ? (
-                  <Row
-                    icon="speedometer"
-                    tint="#FF9F0A"
-                    title={tr('Difficulty')}
-                    right={
-                      <View style={{ flexDirection: 'row' }}>
-                        {[
-                          ['easy', 'Easy'],
-                          ['normal', 'Normal'],
-                          ['hard', 'Hard'],
-                        ].map((x) => {
-                          const on = miniLevel === x[0];
-                          return (
-                            <Press
-                              key={x[0]}
-                              onPress={() => onChange({ miniGameLevel: x[0] })}
-                              kind="tick"
-                              scaleTo={0.92}
-                              style={{
-                                marginLeft: 6,
-                                paddingHorizontal: 10,
-                                height: 30,
-                                borderRadius: 15,
-                                justifyContent: 'center',
-                                backgroundColor: on ? t.accent : t.track,
-                              }}
-                            >
-                              <Text style={{ color: on ? t.onAccent : t.text, fontSize: 12.5, fontWeight: '700' }}>{tr(x[1])}</Text>
-                            </Press>
-                          );
-                        })}
-                      </View>
-                    }
-                    last
-                  />
-                ) : null}
               </Section>
 
               <Section title="App language" footer="Changes the language of the menus and buttons. Parts of the app that are not translated yet stay in English.">
