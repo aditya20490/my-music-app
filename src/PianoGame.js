@@ -1,10 +1,12 @@
-// Piano Tiles: the Magic Tiles Studio game (made with Gemini, see pianoGameHtml.js) shown full screen in a WebView.
-// This file is only the host: it hands the song that is playing to the game, pauses the player while the game plays
-// its own sound, and closes the game again. The game itself (beat analysis, tiles, rules, screens) is not touched.
+// Piano Tiles: the game (made with Gemini, see pianoGameHtml.js) shown full screen in a WebView.
+// This file is only the host. It is mounted (invisible) as soon as the person scrolls into the Mini games area, so the page
+// can read the song and build the level quietly in the background; `active` shows it. It pauses the player while the game
+// is open (the game plays its own sound) and closes the game again. The game itself is not touched.
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Animated, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from './theme';
 import PIANO_HTML from './pianoGameHtml';
 
 let WebView = null;
@@ -35,8 +37,9 @@ function extOf(uri) {
   return m ? m[1].toLowerCase() : 'mp3';
 }
 
-const PianoGame = forwardRef(function PianoGame({ song, playing, onTogglePlay, onClose }, ref) {
+const PianoGame = forwardRef(function PianoGame({ song, playing, active, onTogglePlay, onClose }, ref) {
   const insets = useSafeAreaInsets();
+  const { t } = useTheme();
   const web = useRef(null);
   const readyRef = useRef(false);
   const cancelRef = useRef(false);
@@ -48,25 +51,39 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, onTogglePlay, o
   closeRef.current = onClose;
   const toggleRef = useRef(onTogglePlay);
   toggleRef.current = onTogglePlay;
-  const wasPlaying = useRef(!!playing);
+  const wasPlaying = useRef(false);
+  const playingRef = useRef(!!playing);
+  playingRef.current = !!playing;
+  const activeRef = useRef(!!active);
+  activeRef.current = !!active;
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
   const fade = useRef(new Animated.Value(0)).current;
 
-  // fade in
+  // shown / hidden (the page keeps living while it is hidden)
   useEffect(() => {
-    Animated.timing(fade, { toValue: 1, duration: 180, useNativeDriver: true }).start();
-  }, [fade]);
+    if (active) Animated.timing(fade, { toValue: 1, duration: 180, useNativeDriver: true }).start();
+    else fade.setValue(0);
+  }, [active, fade]);
 
   // The game plays its own sound: pause the player while the game is open, and bring it back after.
   useEffect(() => {
+    if (!active) return undefined;
+    wasPlaying.current = playingRef.current;
     if (wasPlaying.current && toggleRef.current) toggleRef.current();
     return () => {
+      if (wasPlaying.current && toggleRef.current) toggleRef.current();
+      wasPlaying.current = false;
+    };
+  }, [active]);
+
+  useEffect(
+    () => () => {
       cancelRef.current = true;
       if (ackRef.current) ackRef.current();
-      if (wasPlaying.current && toggleRef.current) toggleRef.current();
-    };
-  }, []);
+    },
+    []
+  );
 
   const run = useCallback((code) => {
     if (web.current) web.current.injectJavaScript(code + ';true;');
@@ -141,11 +158,19 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, onTogglePlay, o
     [sendSong]
   );
 
+  // the game page wears the app's colours
+  useEffect(() => {
+    if (!ready || !t) return;
+    const colors = { bg: t.bg, card: t.card, text: t.text, muted: t.muted, accent: t.accent, onAccent: t.onAccent, track: t.track };
+    run('window.__mtHost.theme(' + JSON.stringify(colors) + ')');
+  }, [ready, t, run]);
+
   // The phone's back button: the game decides (pause, back to its home, or close).
   useImperativeHandle(
     ref,
     () => ({
       back: () => {
+        if (!activeRef.current) return;
         if (error || !readyRef.current) {
           if (closeRef.current) closeRef.current();
         } else {
@@ -157,7 +182,10 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, onTogglePlay, o
   );
 
   return (
-    <Animated.View style={[StyleSheet.absoluteFillObject, { zIndex: 60, elevation: 60, backgroundColor: '#101528', opacity: fade }]}>
+    <Animated.View
+      pointerEvents={active ? 'auto' : 'none'}
+      style={[StyleSheet.absoluteFillObject, { zIndex: 60, elevation: 60, backgroundColor: t && t.bg ? t.bg : '#000000', opacity: fade }]}
+    >
       <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         {WebView && !error ? (
           <WebView
@@ -175,8 +203,8 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, onTogglePlay, o
             showsHorizontalScrollIndicator={false}
             showsVerticalScrollIndicator={false}
             androidLayerType="hardware"
-            style={{ flex: 1, backgroundColor: '#101528' }}
-            containerStyle={{ backgroundColor: '#101528' }}
+            style={{ flex: 1, backgroundColor: t && t.bg ? t.bg : '#000000' }}
+            containerStyle={{ backgroundColor: t && t.bg ? t.bg : '#000000' }}
             onMessage={onMessage}
             onShouldStartLoadWithRequest={(req) => !req.url || req.url.indexOf(BASE_URL) === 0 || req.url === 'about:blank'}
             onError={() => setError('The game page could not be opened.')}
@@ -188,22 +216,22 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, onTogglePlay, o
           />
         ) : (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-            <Ionicons name="musical-notes" size={54} color="#7d79ff" />
-            <Text style={{ color: '#fff', fontSize: 17, fontWeight: '800', textAlign: 'center', marginTop: 14 }}>Piano Tiles</Text>
-            <Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 14, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
+            <Ionicons name="musical-notes" size={54} color={t && t.accent ? t.accent : '#ffffff'} />
+            <Text style={{ color: t.text, fontSize: 17, fontWeight: '800', textAlign: 'center', marginTop: 14 }}>Piano Tiles</Text>
+            <Text style={{ color: t.muted, fontSize: 14, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
               {error || 'Piano Tiles needs the web view part of the app, which is missing in this build.'}
             </Text>
             <TouchableOpacity
               onPress={() => closeRef.current && closeRef.current()}
-              style={{ marginTop: 22, paddingHorizontal: 26, height: 44, borderRadius: 22, backgroundColor: '#7d79ff', alignItems: 'center', justifyContent: 'center' }}
+              style={{ marginTop: 22, paddingHorizontal: 26, height: 44, borderRadius: 22, backgroundColor: t && t.accent ? t.accent : '#ffffff', alignItems: 'center', justifyContent: 'center' }}
             >
-              <Text style={{ color: '#fff', fontSize: 15, fontWeight: '800' }}>Close</Text>
+              <Text style={{ color: t && t.onAccent ? t.onAccent : '#000', fontSize: 15, fontWeight: '800' }}>Close</Text>
             </TouchableOpacity>
           </View>
         )}
         {WebView && !error && !ready ? (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFillObject, { alignItems: 'center', justifyContent: 'center', backgroundColor: '#101528' }]}>
-            <ActivityIndicator color="#7d79ff" />
+          <View pointerEvents="none" style={[StyleSheet.absoluteFillObject, { alignItems: 'center', justifyContent: 'center', backgroundColor: t && t.bg ? t.bg : '#000000' }]}>
+            <ActivityIndicator color={t && t.accent ? t.accent : '#ffffff'} />
           </View>
         ) : null}
       </View>
