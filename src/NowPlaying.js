@@ -31,7 +31,7 @@ import { CoverShow, CoverSheet, useCovers, usePin } from './CoverShow';
 import { fetchLyrics, fetchDetails } from './library';
 import { formatTime, parseLyrics, lyricIndexAt } from './utils';
 import * as Engine from './audioEngine';
-import PianoTiles from './PianoTiles';
+import PianoGame from './PianoGame';
 import { MiniGamesArea, TicTacToe, Snake } from './MiniGames';
 import { tr } from './i18n';
 import { GlowBackground, GLOW_DEFAULT, GLOW_STYLES, GLOW_COLORS, loadGlow, saveGlow } from './PlayerGlow';
@@ -215,9 +215,6 @@ export default function NowPlaying({
   versions,
   onPickVersion,
   miniGames,
-  gameLevel,
-  gameOffset,
-  onGameSettings,
 }) {
   const { t, s } = useTheme();
   const insets = useSafeAreaInsets();
@@ -238,6 +235,7 @@ export default function NowPlaying({
   const [glowPanel, setGlowPanel] = useState(false);
   const [game, setGame] = useState(null); // the mini game that is open: 'tiles' | 'tictactoe' | 'snake'
   const bodyScroll = useRef(null);
+  const pianoRef = useRef(null); // the Piano Tiles game (it decides what the phone's back button does inside it)
   const [vpH, setVpH] = useState(0); // height of the visible part of the player: the player is exactly this tall, the games start below it
   const [heavy, setHeavy] = useState(false); // true once the opening animation is done: now the heavy parts may load
   const glowRef = useRef(GLOW_DEFAULT);
@@ -667,7 +665,8 @@ export default function NowPlaying({
       transparent
       animationType="none"
       onRequestClose={() => {
-        if (game) setGame(null);
+        if (game === 'tiles' && pianoRef.current) pianoRef.current.back();
+        else if (game) setGame(null);
         else if (lyrFull) setLyrFull(false);
         else if (coverPanel) setCoverPanel(false);
         else if (verPanel) setVerPanel(false);
@@ -1346,19 +1345,7 @@ export default function NowPlaying({
       </Animated.View>
       {floating}
       {game === 'tiles' && song ? (
-        <PianoTiles
-          song={song}
-          playing={playing}
-          currentTime={currentTime}
-          duration={duration}
-          level={gameLevel}
-          onLevel={(lv) => onGameSettings && onGameSettings({ miniGameLevel: lv })}
-          offset={gameOffset}
-          onOffset={(ms) => onGameSettings && onGameSettings({ miniGameOffset: ms })}
-          onSeek={onSeek}
-          onTogglePlay={onTogglePlay}
-          onClose={() => setGame(null)}
-        />
+        <PianoGame ref={pianoRef} song={song} playing={playing} onTogglePlay={onTogglePlay} onClose={() => setGame(null)} />
       ) : null}
       {game === 'tictactoe' ? <TicTacToe onClose={() => setGame(null)} /> : null}
       {game === 'snake' ? <Snake onClose={() => setGame(null)} /> : null}
