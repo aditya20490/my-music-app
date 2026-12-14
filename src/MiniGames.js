@@ -1,5 +1,5 @@
 // The "Mini games" area under the player (scroll down on the player to reach it) and the two small games that live there:
-// Tic Tac Toe and Snake. Piano Tiles is in PianoTiles.js (its level is made from the song that is playing).
+// Tic Tac Toe and Snake. Piano Tiles (the Gemini game) is in PianoGame.js + pianoGameHtml.js.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, PanResponder, StyleSheet, Animated, Easing, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
