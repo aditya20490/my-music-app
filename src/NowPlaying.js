@@ -746,18 +746,27 @@ export default function NowPlaying({
         </View>
         ) : null}
 
-        {/* One plain scroll: the player (exactly one screen tall, nothing on it changed) and, below it, the mini games.
-            No bounce, no stretch, no snapping: it just scrolls. */}
+        {/* One scroll with two "screens": the player (exactly one screen tall, nothing on it changed) and, below it, the mini games.
+            It is stretched out to the real screen edges (negative margin) and the 24 px side space is put back INSIDE it, so the
+            big cover and the round seek handle are no longer cut off at the side space line (that was the "invisible wall").
+            Resistance + one screen at a time: it only ever rests on the player or on the games (snapToOffsets), a fling can
+            never jump past the next screen (disableIntervalMomentum), and the slower slowing-down gives it weight. */}
         <ScrollView
           ref={bodyScroll}
-          style={{ flex: 1 }}
+          style={{ flex: 1, marginHorizontal: -24 }}
+          contentContainerStyle={{ paddingHorizontal: 24 }}
           bounces={false}
           overScrollMode="never"
           alwaysBounceVertical={false}
           showsVerticalScrollIndicator={false}
           scrollEnabled={gamesOn && page === 'player'}
           nestedScrollEnabled
-          scrollEventThrottle={32}
+          decelerationRate={0.96}
+          snapToOffsets={vpH > 0 ? [0, vpH] : undefined}
+          snapToStart
+          snapToEnd
+          disableIntervalMomentum
+          scrollEventThrottle={16}
           onScroll={(e) => {
             // the moment the person starts scrolling down, the Piano Tiles page starts getting the song ready (quietly)
             const y = e.nativeEvent.contentOffset.y;
