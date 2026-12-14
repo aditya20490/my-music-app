@@ -236,6 +236,13 @@ export default function NowPlaying({
   const [game, setGame] = useState(null); // the mini game that is open: 'tiles' | 'tictactoe' | 'snake'
   const bodyScroll = useRef(null);
   const pianoRef = useRef(null); // the Piano Tiles game (it decides what the phone's back button does inside it)
+  const [warmId, setWarmId] = useState(null); // the song whose Piano Tiles page is being prepared quietly in the background
+  const scrollY = useRef(0);
+  const songKey = song ? song.id : null;
+  useEffect(() => {
+    // the song changed while the person is already down in the games area: prepare the new one too
+    if (visible && songKey != null && scrollY.current > 24) setWarmId(songKey);
+  }, [songKey, visible]);
   const [vpH, setVpH] = useState(0); // height of the visible part of the player: the player is exactly this tall, the games start below it
   const [heavy, setHeavy] = useState(false); // true once the opening animation is done: now the heavy parts may load
   const glowRef = useRef(GLOW_DEFAULT);
@@ -301,6 +308,8 @@ export default function NowPlaying({
       startQueued.current = false;
       setHeavy(false);
       setGame(null);
+      setWarmId(null);
+      scrollY.current = 0;
       if (bodyScroll.current) bodyScroll.current.scrollTo({ y: 0, animated: false });
       return undefined;
     }
@@ -748,6 +757,13 @@ export default function NowPlaying({
           showsVerticalScrollIndicator={false}
           scrollEnabled={gamesOn && page === 'player'}
           nestedScrollEnabled
+          scrollEventThrottle={32}
+          onScroll={(e) => {
+            // the moment the person starts scrolling down, the Piano Tiles page starts getting the song ready (quietly)
+            const y = e.nativeEvent.contentOffset.y;
+            scrollY.current = y;
+            if (gamesOn && y > 24 && warmId !== song.id) setWarmId(song.id);
+          }}
           onLayout={(e) => {
             const h = Math.round(e.nativeEvent.layout.height);
             if (h > 0 && h !== vpH) setVpH(h);
@@ -1039,7 +1055,7 @@ export default function NowPlaying({
         </View>
         ) : null}
         </View>
-        {gamesOn && page === 'player' ? <MiniGamesArea song={song} onOpen={setGame} minHeight={Math.round(vpH * 0.8)} /> : null}
+        {gamesOn && page === 'player' ? <MiniGamesArea song={song} onOpen={setGame} minHeight={vpH} /> : null}
         </ScrollView>
         </Animated.View>
 
@@ -1344,8 +1360,16 @@ export default function NowPlaying({
       </LinearGradient>
       </Animated.View>
       {floating}
-      {game === 'tiles' && song ? (
-        <PianoGame ref={pianoRef} song={song} playing={playing} onTogglePlay={onTogglePlay} onClose={() => setGame(null)} />
+      {gamesOn && song && (warmId === song.id || game === 'tiles') ? (
+        <PianoGame
+          key={String(song.id)}
+          ref={pianoRef}
+          song={song}
+          playing={playing}
+          active={game === 'tiles'}
+          onTogglePlay={onTogglePlay}
+          onClose={() => setGame(null)}
+        />
       ) : null}
       {game === 'tictactoe' ? <TicTacToe onClose={() => setGame(null)} /> : null}
       {game === 'snake' ? <Snake onClose={() => setGame(null)} /> : null}
