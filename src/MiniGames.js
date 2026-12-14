@@ -23,8 +23,7 @@ export function MiniGamesArea({ song, onOpen, minHeight }) {
   const card = t.isDark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.05)';
   return (
     <View style={{ minHeight: minHeight || 0, paddingHorizontal: 18, paddingTop: 26, paddingBottom: 40 }}>
-      <Text style={{ color: t.text, fontSize: 22, fontWeight: '800' }}>{tr('Mini games')}</Text>
-      <Text style={{ color: t.muted, fontSize: 13.5, marginTop: 4, marginBottom: 16 }}>{tr('Play while the music keeps going')}</Text>
+      <Text style={{ color: t.text, fontSize: 22, fontWeight: '800', marginBottom: 16 }}>{tr('Mini games')}</Text>
 
       <TouchableOpacity activeOpacity={0.9} onPress={() => onOpen('tiles')} style={{ borderRadius: 22, overflow: 'hidden' }}>
         <LinearGradient colors={['#4FB8FF', '#B479F5', '#FB6CD2']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: 18, minHeight: 150, justifyContent: 'space-between' }}>
