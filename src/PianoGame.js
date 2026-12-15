@@ -1,9 +1,10 @@
 // Piano Tiles: the game (made with Gemini, see pianoGameHtml.js) shown full screen in a WebView.
 // This file is only the host. It is mounted (invisible) as soon as the person scrolls into the Mini games area, so the page
 // can read the song and build the level quietly in the background; `active` shows it. It pauses the player while the game
-// is open (the game plays its own sound) and closes the game again. The game itself is not touched.
+// is open (the game plays its own sound) and closes the game again. The game itself is not touched. It is full screen
+// (no padding for the phone's bars: the game's own background reaches the top and the bottom edge, as in Magic Tiles).
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Animated, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Animated, ActivityIndicator, StatusBar } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from './theme';
@@ -158,6 +159,17 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, active, onToggl
     [sendSong]
   );
 
+  // The game fills the whole screen (under the phone's top and bottom bars, like Magic Tiles). The page only needs to know how
+  // tall the bars are for its settings page. The biggest value ever seen is kept, so it does not jump when a bar hides.
+  const topSeen = useRef(0);
+  const bottomSeen = useRef(0);
+  topSeen.current = Math.max(topSeen.current, insets.top || 0);
+  bottomSeen.current = Math.max(bottomSeen.current, insets.bottom || 0);
+  useEffect(() => {
+    if (!ready) return;
+    run('window.__mtHost.insets(' + JSON.stringify({ top: Math.round(topSeen.current), bottom: Math.round(bottomSeen.current) }) + ')');
+  }, [ready, insets.top, insets.bottom, run]);
+
   // the game page wears the app's colours
   useEffect(() => {
     if (!ready || !t) return;
@@ -186,7 +198,8 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, active, onToggl
       pointerEvents={active ? 'auto' : 'none'}
       style={[StyleSheet.absoluteFillObject, { zIndex: 60, elevation: 60, backgroundColor: t && t.bg ? t.bg : '#000000', opacity: fade }]}
     >
-      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
+      {active ? <StatusBar hidden animated /> : null}
+      <View style={{ flex: 1 }}>
         {WebView && !error ? (
           <WebView
             ref={web}
@@ -215,7 +228,7 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, active, onToggl
             }}
           />
         ) : (
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, paddingTop: 32 + insets.top, paddingBottom: 32 + insets.bottom }}>
             <Ionicons name="musical-notes" size={54} color={t && t.accent ? t.accent : '#ffffff'} />
             <Text style={{ color: t.text, fontSize: 17, fontWeight: '800', textAlign: 'center', marginTop: 14 }}>Piano Tiles</Text>
             <Text style={{ color: t.muted, fontSize: 14, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
