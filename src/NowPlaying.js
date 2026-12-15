@@ -21,6 +21,8 @@ import {
   Animated,
   Easing,
   useWindowDimensions,
+  NativeModules,
+  findNodeHandle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -32,9 +34,28 @@ import { fetchLyrics, fetchDetails } from './library';
 import { formatTime, parseLyrics, lyricIndexAt } from './utils';
 import * as Engine from './audioEngine';
 import PianoGame from './PianoGame';
+import LandscapePlayer from './LandscapePlayer';
 import { MiniGamesArea, TicTacToe, Snake } from './MiniGames';
 import { tr } from './i18n';
 import { GlowBackground, GLOW_DEFAULT, GLOW_STYLES, GLOW_COLORS, loadGlow, saveGlow } from './PlayerGlow';
+
+// Phone rotation: the app stays upright everywhere, only the player (and only while no mini game is open) may be turned sideways.
+// Goes through the small Android helper; where it is not there, nothing happens and the player simply stays upright.
+function nativeCall(name, a, b) {
+  try {
+    const M = NativeModules && NativeModules.ImmersiveMode;
+    if (M && typeof M[name] === 'function') {
+      const p = b === undefined ? M[name](a) : M[name](a, b);
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (e) {}
+}
+let lastRotation = false;
+function setRotation(unlocked) {
+  if (unlocked === lastRotation) return;
+  lastRotation = unlocked;
+  nativeCall('setRotation', !!unlocked);
+}
 
 let FS = null;
 try {
@@ -215,10 +236,12 @@ export default function NowPlaying({
   versions,
   onPickVersion,
   miniGames,
+  landCover,
 }) {
   const { t, s } = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
+  const land = width > height; // the phone is turned sideways: the sideways player is shown
 
   const [page, setPage] = useState('player'); // player | lyrics | info
   const [lyrFull, setLyrFull] = useState(false); // Spotify-style full screen lyrics (double tap the lyrics)
@@ -238,7 +261,12 @@ export default function NowPlaying({
   const pianoRef = useRef(null); // the Piano Tiles game (it decides what the phone's back button does inside it)
   const [warmId, setWarmId] = useState(null); // the song whose Piano Tiles page is being prepared quietly in the background
   const scrollY = useRef(0);
+  const dragging = useRef(false); // the finger is on the player scroll right now
+  const warmTimer = useRef(null);
+  const rootRef = useRef(null);
   const songKey = song ? song.id : null;
+  const songKeyRef = useRef(songKey);
+  songKeyRef.current = songKey;
   useEffect(() => {
     // the song changed while the person is already down in the games area: prepare the new one too
     if (visible && songKey != null && scrollY.current > 24) setWarmId(songKey);
@@ -309,6 +337,9 @@ export default function NowPlaying({
       setHeavy(false);
       setGame(null);
       setWarmId(null);
+      if (warmTimer.current) clearTimeout(warmTimer.current);
+      warmTimer.current = null;
+      dragging.current = false;
       scrollY.current = 0;
       if (bodyScroll.current) bodyScroll.current.scrollTo({ y: 0, animated: false });
       return undefined;
@@ -382,7 +413,10 @@ export default function NowPlaying({
   const coverRect = useRef(null);
   const startPt = useRef({ x: 0, y: 0 });
   const axis = useRef('h');
+  const gamesOnRef = useRef(false); // true while the mini games area is under the player (then up / down is the plain scroll)
   const onCover = useRef(false);
+  const landRef = useRef(land);
+  landRef.current = land;
   const volRef = useRef(typeof volume === 'number' ? volume : 1);
   const volStart = useRef(1);
   const volTimer = useRef(null);
@@ -396,8 +430,8 @@ export default function NowPlaying({
   timeRef.current = { cur: currentTime, dur: duration, seek: onSeek };
   const [flash, setFlash] = useState(0); // -1 back, 1 forward, 0 none
   const flashTimer = useRef(null);
-  const onCoverTap = (e) => {
-    const side = e.nativeEvent.pageX < widthRef.current / 2 ? -1 : 1;
+  const onCoverTap = (e, forceSide) => {
+    const side = forceSide || (e.nativeEvent.pageX < widthRef.current / 2 ? -1 : 1);
     const now = Date.now();
     const last = lastTap.current;
     if (now - last.t < 320 && last.side === side) {
@@ -457,18 +491,26 @@ export default function NowPlaying({
     PanResponder.create({
       onStartShouldSetPanResponder: (e) => {
         startPt.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
-        measureCover();
+        if (scrollY.current < 4) measureCover(); // down in the games area there is no cover to measure
         return false;
       },
       onMoveShouldSetPanResponder: (e, g) => {
-        if (busy.current) return false;
+        if (busy.current || dragging.current) return false;
         const adx = Math.abs(g.dx);
         const ady = Math.abs(g.dy);
-        if (adx > 14 && adx > ady * 1.3) {
+        // while the player scrolls up / down, a sideways swipe (song change) has to be clearly sideways, so scrolling never turns into a slide
+        const sideways = gamesOnRef.current && !landRef.current ? 1.9 : 1.3;
+        if (adx > 14 && adx > ady * sideways) {
           axis.current = 'h';
           return true;
         }
-        return false; // up / down is the plain scroll of the player, it reaches the mini games
+        // Mini games turned off: up / down on the player works exactly like it always did (volume on the cover, lyrics on swipe up).
+        // Mini games on: up / down is the plain scroll of the player, it reaches the mini games.
+        if (!gamesOnRef.current && !landRef.current && pageRef.current === 'player' && ady > 14 && ady > adx * 1.3) {
+          axis.current = 'v';
+          return true;
+        }
+        return false;
       },
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
@@ -526,6 +568,29 @@ export default function NowPlaying({
       busy.current = false;
     }
   }, [visible]);
+
+  // The phone may rotate the player only while it is open and no mini game is open. Everything else stays upright.
+  useEffect(() => {
+    setRotation(!!visible && game === null);
+  }, [visible, game]);
+  useEffect(() => () => setRotation(false), []);
+
+  // Sideways: the window may use the camera-hole area (no black band next to the big cover). Also forget the games scroll position.
+  useEffect(() => {
+    dragging.current = false;
+    if (land) scrollY.current = 0;
+    if (!visible || !land) return undefined;
+    const run = (on) => {
+      const tag = rootRef.current ? findNodeHandle(rootRef.current) : null;
+      if (tag) nativeCall('setCutout', tag, on);
+    };
+    run(true);
+    const id = setTimeout(() => run(true), 350);
+    return () => {
+      clearTimeout(id);
+      run(false);
+    };
+  }, [visible, land]);
 
   // Load the lyrics for the playing song (so we know if it has lyrics at all). Starts after the opening animation.
   useEffect(() => {
@@ -624,7 +689,7 @@ export default function NowPlaying({
 
   // The cover that flies between the mini player and its place on the player screen
   let floating = null;
-  if (visible && page === 'player' && !coverReady && finalBox) {
+  if (visible && !land && page === 'player' && !coverReady && finalBox) {
     const ox = 44; // the mini player's cover (centre)
     const oy = height - insets.bottom - 40;
     const cx = finalBox.x + finalBox.w / 2;
@@ -653,6 +718,7 @@ export default function NowPlaying({
   }
 
   const gamesOn = miniGames !== false && !!song && !lyrFull;
+  gamesOnRef.current = gamesOn;
 
   const playBtn = (
     <TouchableOpacity onPress={onTogglePlay} activeOpacity={0.85}>
@@ -686,11 +752,11 @@ export default function NowPlaying({
       statusBarTranslucent
       navigationBarTranslucent
     >
-      <View style={{ flex: 1 }}>
+      <View ref={rootRef} collapsable={false} style={{ flex: 1 }}>
       <Animated.View style={{ flex: 1, opacity: bgOp, backgroundColor: '#FFFFFF' }} renderToHardwareTextureAndroid={page === 'player' && !coverReady}>
       <LinearGradient
         colors={[t.bgTop, t.bg, t.bg]}
-        style={[s.full, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}
+        style={[s.full, land ? { paddingTop: 0, paddingBottom: 0 } : { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}
       >
         {/* The glowing background: behind everything, never blocks touches. It loads after the opening animation and fades in. */}
         {heavy ? (
@@ -710,7 +776,7 @@ export default function NowPlaying({
         ) : null}
 
         <Animated.View style={{ flex: 1, opacity: contentOp, transform: [{ translateY: contentY }] }} renderToHardwareTextureAndroid={page === 'player' && !coverReady}>
-        {!lyrFull ? (
+        {!lyrFull && !land ? (
         <View style={s.fullTop}>
           <View style={{ width: 88, flexDirection: 'row' }}>
             <TouchableOpacity onPress={requestClose} style={s.fullTopBtn}>
@@ -746,32 +812,89 @@ export default function NowPlaying({
         </View>
         ) : null}
 
-        {/* One scroll with two "screens": the player (exactly one screen tall, nothing on it changed) and, below it, the mini games.
-            It is stretched out to the real screen edges (negative margin) and the 24 px side space is put back INSIDE it, so the
-            big cover and the round seek handle are no longer cut off at the side space line (that was the "invisible wall").
-            Resistance + one screen at a time: it only ever rests on the player or on the games (snapToOffsets), a fling can
-            never jump past the next screen (disableIntervalMomentum), and the slower slowing-down gives it weight. */}
+        {land ? (
+          <LandscapePlayer
+            song={song}
+            page={page}
+            setPage={setPage}
+            lyrFull={lyrFull}
+            parsed={parsed}
+            activeLine={activeLine}
+            lyricsLoading={lyricsLoading}
+            lyrError={lyr.error}
+            infoRows={infoRows}
+            infoLoading={det.loading}
+            infoError={det.data && det.data._error ? det.data._error : ''}
+            currentTime={currentTime}
+            duration={duration}
+            playing={playing}
+            shuffle={shuffle}
+            repeat={repeat}
+            isFav={isFav}
+            covers={covers}
+            pinnedCover={pinnedCover}
+            landCover={landCover}
+            insets={insets}
+            width={width}
+            height={height}
+            tx={tx}
+            cardOpacity={cardOpacity}
+            panHandlers={pan.panHandlers}
+            coverBox={coverBox}
+            onMeasure={measureCover}
+            flash={flash}
+            onCoverTap={onCoverTap}
+            onCoverLong={() => {
+              if (covers.length >= 2) setCoverPanel(true);
+            }}
+            onClose={requestClose}
+            onToggleFav={onToggleFav}
+            onGlow={() => setGlowPanel(true)}
+            onEdit={onEdit ? () => onEdit(song) : null}
+            versionCount={versions ? versions.length : 0}
+            onVersions={() => setVerPanel(true)}
+            onToggleShuffle={onToggleShuffle}
+            onPrev={onPrev}
+            onNext={onNext}
+            onTogglePlay={onTogglePlay}
+            onCycleRepeat={onCycleRepeat}
+            onSeek={onSeek}
+            onLyricTap={onLyricTap}
+          />
+        ) : null}
+
+        {/* One plain scroll: the player (exactly one screen tall, nothing on it changed) and, below it, the mini games.
+            No bounce, no stretch, no snapping: it just scrolls. */}
+        {!land ? (
         <ScrollView
           ref={bodyScroll}
-          style={{ flex: 1, marginHorizontal: -24 }}
-          contentContainerStyle={{ paddingHorizontal: 24 }}
+          style={{ flex: 1 }}
           bounces={false}
           overScrollMode="never"
           alwaysBounceVertical={false}
           showsVerticalScrollIndicator={false}
           scrollEnabled={gamesOn && page === 'player'}
           nestedScrollEnabled
-          decelerationRate={0.96}
-          snapToOffsets={vpH > 0 ? [0, vpH] : undefined}
-          snapToStart
-          snapToEnd
-          disableIntervalMomentum
-          scrollEventThrottle={16}
+          scrollEventThrottle={48}
+          onScrollBeginDrag={() => {
+            dragging.current = true;
+          }}
+          onScrollEndDrag={() => {
+            dragging.current = false;
+          }}
           onScroll={(e) => {
-            // the moment the person starts scrolling down, the Piano Tiles page starts getting the song ready (quietly)
+            // Once the person has scrolled down and the scroll has come to rest, the Piano Tiles page starts getting the song ready
+            // (quietly). Never in the middle of a scroll: starting that page while the finger moves is what made the scroll stutter.
             const y = e.nativeEvent.contentOffset.y;
             scrollY.current = y;
-            if (gamesOn && y > 24 && warmId !== song.id) setWarmId(song.id);
+            if (warmTimer.current) clearTimeout(warmTimer.current);
+            warmTimer.current = null;
+            if (gamesOn && y > 24) {
+              warmTimer.current = setTimeout(() => {
+                warmTimer.current = null;
+                if (songKeyRef.current != null) setWarmId(songKeyRef.current);
+              }, 700);
+            }
           }}
           onLayout={(e) => {
             const h = Math.round(e.nativeEvent.layout.height);
@@ -1066,6 +1189,7 @@ export default function NowPlaying({
         </View>
         {gamesOn && page === 'player' ? <MiniGamesArea song={song} onOpen={setGame} minHeight={vpH} /> : null}
         </ScrollView>
+        ) : null}
         </Animated.View>
 
         {/* Cover sheet: hold the cover to choose which of the covers inside the song is shown */}
