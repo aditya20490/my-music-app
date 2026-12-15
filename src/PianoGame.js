@@ -3,8 +3,9 @@
 // can read the song and build the level quietly in the background; `active` shows it. It pauses the player while the game
 // is open (the game plays its own sound) and closes the game again. The game itself is not touched. It is full screen
 // (no padding for the phone's bars: the game's own background reaches the top and the bottom edge, as in Magic Tiles).
+// While the game is open the phone's status bar and navigation bar are hidden (ImmersiveModule.kt, native-android).
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Animated, ActivityIndicator, StatusBar } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Animated, ActivityIndicator, StatusBar, NativeModules, AppState, findNodeHandle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from './theme';
@@ -31,6 +32,21 @@ if (FS && typeof FS.readAsStringAsync !== 'function') FS = null;
 
 // A real address for the page, so the game's settings and its saved levels stay between visits.
 const BASE_URL = 'https://pianotiles.musicplus.local/';
+
+// Hides / shows the phone's status bar and navigation bar for the window this view lives in (the player is a pop-up window,
+// so the normal StatusBar component can not reach it). Resolves true when it worked, false when it could not.
+function setImmersive(tag, on) {
+  try {
+    const mod = NativeModules && NativeModules.ImmersiveMode;
+    if (!tag || !mod || typeof mod.setImmersive !== 'function') return Promise.resolve(false);
+    return Promise.resolve(mod.setImmersive(tag, !!on)).then(
+      (ok) => !!ok,
+      () => false
+    );
+  } catch (e) {
+    return Promise.resolve(false);
+  }
+}
 const CHUNK = 3 * 1024 * 1024; // bytes per piece (a multiple of 3, so every piece is clean base64)
 
 function extOf(uri) {
@@ -59,6 +75,8 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, active, onToggl
   activeRef.current = !!active;
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
+  const [immFailed, setImmFailed] = useState(false);
+  const rootRef = useRef(null);
   const fade = useRef(new Animated.Value(0)).current;
 
   // shown / hidden (the page keeps living while it is hidden)
@@ -75,6 +93,38 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, active, onToggl
     return () => {
       if (wasPlaying.current && toggleRef.current) toggleRef.current();
       wasPlaying.current = false;
+    };
+  }, [active]);
+
+  // Full screen like Magic Tiles: hide the status bar and the navigation bar while the game is open, show them again after.
+  useEffect(() => {
+    if (!active) return undefined;
+    let tag = null;
+    try {
+      tag = rootRef.current ? findNodeHandle(rootRef.current) : null;
+    } catch (e) {
+      tag = null;
+    }
+    let stopped = false;
+    const apply = () => {
+      if (stopped) return;
+      setImmersive(tag, true).then((ok) => {
+        if (!ok && !stopped) setImmFailed(true);
+      });
+    };
+    apply();
+    const timer = setTimeout(apply, 350); // some phones ignore the first request while the window is still opening
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') {
+        apply();
+        setTimeout(apply, 350);
+      }
+    });
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      if (sub && sub.remove) sub.remove();
+      setImmersive(tag, false);
     };
   }, [active]);
 
@@ -198,8 +248,8 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, active, onToggl
       pointerEvents={active ? 'auto' : 'none'}
       style={[StyleSheet.absoluteFillObject, { zIndex: 60, elevation: 60, backgroundColor: t && t.bg ? t.bg : '#000000', opacity: fade }]}
     >
-      {active ? <StatusBar hidden animated /> : null}
-      <View style={{ flex: 1 }}>
+      {active && immFailed ? <StatusBar hidden animated /> : null}
+      <View ref={rootRef} collapsable={false} style={{ flex: 1 }}>
         {WebView && !error ? (
           <WebView
             ref={web}
