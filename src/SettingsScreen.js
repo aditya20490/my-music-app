@@ -613,6 +613,7 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
   const themeNow = getTheme(settings.theme).id;
   const islandOn = settings.island !== false;
   const miniOn = settings.miniGames !== false;
+  const landNow = settings.landCover === 'half' || settings.landCover === 'square' ? settings.landCover : 'mixed';
   const langNow = settings.language || 'en';
   const songCount = songs ? songs.length : info.songCount;
 
@@ -756,6 +757,26 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
                   onPress={() => onChange({ miniGames: !miniOn })}
                   last
                 />
+              </Section>
+
+              <Section title="Landscape player" footer="Turn the phone sideways while the player is open. Choose how the cover looks.">
+                {[
+                  ['mixed', 'albums', '#FF9F0A', 'Automatic', 'Big cover on the Cover tab, square cover on Lyrics and Info'],
+                  ['half', 'expand', '#0A84FF', 'Big cover', 'Half-screen cover on every tab'],
+                  ['square', 'square', '#BF5AF2', 'Square cover', 'Square cover on every tab'],
+                ].map((c, i) => (
+                  <Row
+                    key={c[0]}
+                    icon={c[1]}
+                    tint={c[2]}
+                    title={tr(c[3])}
+                    subtitle={tr(c[4])}
+                    right={<Check on={landNow === c[0]} />}
+                    kind="tap"
+                    onPress={() => onChange({ landCover: c[0] })}
+                    last={i === 2}
+                  />
+                ))}
               </Section>
 
               <Section title="App language" footer="Changes the language of the menus and buttons. Parts of the app that are not translated yet stay in English.">
