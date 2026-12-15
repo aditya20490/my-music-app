@@ -27,8 +27,6 @@ class ImmersiveModule(private val ctx: ReactApplicationContext) : ReactContextBa
 
   private var savedUi: Int? = null
   private var savedCutout: Int? = null
-  private var immOn = false // full screen is on (the Piano Tiles game)
-  private var landOn = false // the player is sideways (it may use the camera-hole area too)
 
   @ReactMethod
   fun setImmersive(tag: Int, enabled: Boolean, promise: Promise) {
@@ -47,35 +45,11 @@ class ImmersiveModule(private val ctx: ReactApplicationContext) : ReactContextBa
     }
   }
 
-  // The app stays upright everywhere, except in the player. unlocked = true lets the phone rotate the screen (still obeying the
-  // phone's own auto-rotate switch), false puts it back to upright. 13 = FULL_USER, 1 = PORTRAIT.
-  @ReactMethod
-  fun setRotation(unlocked: Boolean, promise: Promise) {
-    try {
-      val act = ctx.currentActivity
-      if (act == null) {
-        promise.resolve(false)
-        return
-      }
-      act.runOnUiThread {
-        try {
-          act.requestedOrientation = if (unlocked) 13 else 1
-          promise.resolve(true)
-        } catch (e: Throwable) {
-          promise.resolve(false)
-        }
-      }
-    } catch (e: Throwable) {
-      promise.resolve(false)
-    }
-  }
-
   @SuppressLint("NewApi")
   @Suppress("DEPRECATION")
   private fun change(view: View, on: Boolean): Boolean {
     val root = view.rootView ?: return false
-    immOn = on
-    if (Build.VERSION.SDK_INT >= 28) cutout(root)
+    if (Build.VERSION.SDK_INT >= 28) cutout(root, on)
     if (Build.VERSION.SDK_INT >= 30) {
       val c = root.windowInsetsController ?: return false
       if (on) {
@@ -103,15 +77,15 @@ class ImmersiveModule(private val ctx: ReactApplicationContext) : ReactContextBa
     return true
   }
 
-  // With a camera hole / notch, a window that hides the status bar (or that is turned sideways) is kept out of the notch area
-  // (a black band) unless it says that it may use it.
+  // With a camera hole / notch, a window that hides the status bar is kept out of the notch area (a black band) unless it says
+  // that it may use it.
   @SuppressLint("NewApi")
-  private fun cutout(root: View) {
+  private fun cutout(root: View, on: Boolean) {
     try {
       val lp = root.layoutParams as? WindowManager.LayoutParams ?: return
       val current = lp.layoutInDisplayCutoutMode
       val want: Int
-      if (immOn || landOn) {
+      if (on) {
         if (savedCutout == null) savedCutout = current
         want = if (Build.VERSION.SDK_INT >= 30) 3 else 1 // ALWAYS on Android 11+, SHORT_EDGES before
       } else {
@@ -125,31 +99,6 @@ class ImmersiveModule(private val ctx: ReactApplicationContext) : ReactContextBa
       }
     } catch (e: Throwable) {
       // the bars still hide, only the notch area may stay black
-    }
-  }
-
-  // Sideways player: let the window use the camera-hole area, so the big cover goes edge to edge.
-  @ReactMethod
-  fun setCutout(tag: Int, enabled: Boolean, promise: Promise) {
-    Handler(Looper.getMainLooper()).post {
-      try {
-        findView(tag) { view ->
-          try {
-            val root = view?.rootView
-            if (root == null) {
-              promise.resolve(false)
-            } else {
-              landOn = enabled
-              if (Build.VERSION.SDK_INT >= 28) cutout(root)
-              promise.resolve(true)
-            }
-          } catch (e: Throwable) {
-            promise.resolve(false)
-          }
-        }
-      } catch (e: Throwable) {
-        promise.resolve(false)
-      }
     }
   }
 
