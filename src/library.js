@@ -108,7 +108,6 @@ export const DEFAULT_SETTINGS = {
   shuffle: false,
   repeat: 'off',
   miniGames: true, // the Mini games area under the player (scroll down on the player)
-  landCover: 'mixed', // the cover when the player is turned sideways: mixed | half | square
   language: 'en', // app language, see src/i18n.js
 };
 
