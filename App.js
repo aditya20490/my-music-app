@@ -2055,6 +2055,7 @@ function MusicApp({ settings, updateSettings }) {
         volume={volumeRef.current}
         onVolume={setVolume}
         miniGames={settings.miniGames !== false}
+        landCover={settings.landCover}
       />
 
       <EditSong
