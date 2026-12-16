@@ -36,6 +36,8 @@ export function formatTime(seconds) {
 export const SORT_MODES = [
   { key: 'newest', label: 'Newest first' },
   { key: 'oldest', label: 'Oldest first' },
+  { key: 'yearNewest', label: 'Release date: newest first' },
+  { key: 'yearOldest', label: 'Release date: oldest first' },
   { key: 'largest', label: 'Largest first' },
   { key: 'smallest', label: 'Smallest first' },
   { key: 'az', label: 'Name A to Z' },
@@ -44,6 +46,20 @@ export const SORT_MODES = [
 
 function low(v) {
   return v ? String(v).toLowerCase() : '';
+}
+
+// The year a song was RELEASED (from its tags), not the day it was downloaded.
+// Returns the 4 digit year, or null when the song has no usable release year (those go to the bottom).
+// A tag that holds a whole date ("2019-05-17" or 20190517) counts by its first 4 digits. Nonsense like 0, 7 or 2999 counts as "no year".
+const THIS_YEAR = new Date().getFullYear();
+export function releaseYear(song) {
+  if (!song || song.year === undefined || song.year === null) return null;
+  const y = parseInt(String(song.year).trim().slice(0, 4), 10);
+  return y >= 1000 && y <= THIS_YEAR + 1 ? y : null;
+}
+
+export function hasReleaseYear(song) {
+  return releaseYear(song) !== null;
 }
 
 // Returns the value to sort by, or null when the song has no value (those go last).
@@ -57,7 +73,7 @@ function sortKey(item, key, sizes) {
     case 'genre':
       return item.g || null;
     case 'year':
-      return s.year > 0 ? s.year : null;
+      return releaseYear(s);
     case 'duration':
       return s.duration > 0 ? s.duration : null;
     case 'added':
@@ -95,11 +111,16 @@ export function sortSongs(songs, key, dir, sizes) {
       const r = typeof kx === 'string' ? kx.localeCompare(ky) : kx - ky;
       if (r !== 0) return r * mul;
     }
-    if (key === 'artist') {
+    if (key === 'year') {
+      // same release year: keep each artist's albums together, in track order
+      const a = x.ar.localeCompare(y.ar);
+      if (a !== 0) return a;
+    }
+    if (key === 'artist' || key === 'year') {
       const r = x.al.localeCompare(y.al);
       if (r !== 0) return r;
     }
-    if (key === 'artist' || key === 'album') {
+    if (key === 'artist' || key === 'album' || key === 'year') {
       const d = (x.s.disc || 0) - (y.s.disc || 0);
       if (d !== 0) return d;
       const tr = (x.s.track || 0) - (y.s.track || 0);
@@ -110,13 +131,18 @@ export function sortSongs(songs, key, dir, sizes) {
   return arr.map((i) => i.s);
 }
 
-// Sorts the way the options sheet says: newest, oldest, largest, smallest, A to Z, Z to A
+// Sorts the way Settings says: newest / oldest (date added), release date newest / oldest (year in the tags),
+// largest, smallest, A to Z, Z to A. Songs with no release year always sit at the very bottom of the two release date modes.
 export function sortByMode(songs, mode, sizes) {
   switch (mode) {
     case 'newest':
       return sortSongs(songs, 'added', 'desc');
     case 'oldest':
       return sortSongs(songs, 'added', 'asc');
+    case 'yearNewest':
+      return sortSongs(songs, 'year', 'desc');
+    case 'yearOldest':
+      return sortSongs(songs, 'year', 'asc');
     case 'largest':
       return sortSongs(songs, 'size', 'desc', sizes);
     case 'smallest':
