@@ -28,7 +28,7 @@ import { ThemeContext, getTheme, makeStyles, useTheme } from './src/theme';
 import * as Lib from './src/library';
 import * as Collections from './src/collections';
 import * as Sizes from './src/sizes';
-import { sortByMode, SORT_MODES } from './src/utils';
+import { sortByMode, SORT_MODES, hasReleaseYear } from './src/utils';
 import {
   Art,
   SongRow,
@@ -1339,9 +1339,56 @@ function MusicApp({ settings, updateSettings }) {
   const listExtra = useMemo(() => ({ currentId, favs, picking: !!picking, pickIndex }), [currentId, favs, picking, pickIndex]);
   const groupExtra = useMemo(() => ({ ...listExtra, moveId }), [listExtra, moveId]);
 
+  // Release date sorting: the songs that have a release year come first (already in order), then ONE clear divider line,
+  // then the songs with no release year. In the grid the divider gets a row of its own, so a few invisible "pad" cells are
+  // added. They shift the list positions of the songs below the divider, which is why `yearCut` / `yearExtra` are kept.
+  const yearSort = sortMode === 'yearNewest' || sortMode === 'yearOldest';
+  const yearList = useMemo(() => {
+    const plain = { data: songList, cut: -1, extra: 0, noDate: 0 };
+    if (!yearSort || (tab !== 'songs' && tab !== 'favs')) return plain;
+    const cut = songList.findIndex((x) => !hasReleaseYear(x)); // the sort already put every song without a year last
+    if (cut < 0) return plain;
+    const padBefore = columns > 1 ? (columns - (cut % columns)) % columns : 0;
+    const data = songList.slice(0, cut);
+    for (let i = 0; i < padBefore; i++) data.push({ id: '__pad_a' + i, pad: true });
+    data.push({ id: '__no_release_date', divider: true });
+    for (let i = 0; i < columns - 1; i++) data.push({ id: '__pad_b' + i, pad: true });
+    const extra = data.length - cut;
+    for (let i = cut; i < songList.length; i++) data.push(songList[i]);
+    return { data, cut, extra, noDate: songList.length - cut };
+  }, [songList, yearSort, tab, columns]);
+  const yearCut = yearList.cut;
+  const yearExtra = yearList.extra;
+  const yearNoDate = yearList.noDate;
+  const dividerWidth = width - GRID_GAP * (columns - 1);
+
   const renderSong = useCallback(
-    ({ item, index }) =>
-      gridMode ? (
+    ({ item, index: listIndex }) => {
+      if (item.pad) return <View style={{ width: 0, height: 0 }} />;
+      if (item.divider) {
+        const line = { flex: 1, height: 2, borderRadius: 1, backgroundColor: t.muted, opacity: 0.45 };
+        return (
+          <View
+            style={{
+              width: gridMode ? dividerWidth : undefined,
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingHorizontal: 16,
+              paddingTop: 22,
+              paddingBottom: 16,
+            }}
+          >
+            <View style={line} />
+            <Text style={{ color: t.muted, fontSize: 12.5, fontWeight: '800', letterSpacing: 0.7, marginHorizontal: 12, textTransform: 'uppercase' }}>
+              {tr('Files with no release date') + '  ·  ' + yearNoDate}
+            </Text>
+            <View style={line} />
+          </View>
+        );
+      }
+      // the position of the song in the real song list (the divider and pad cells are not songs)
+      const index = yearCut >= 0 && listIndex >= yearCut ? listIndex - yearExtra : listIndex;
+      return gridMode ? (
         <SongTile
           song={item}
           index={index}
@@ -1362,8 +1409,9 @@ function MusicApp({ settings, updateSettings }) {
           onFav={toggleFav}
           pick={picking ? pickIndex[item.id] || 0 : undefined}
         />
-      ),
-    [currentId, onSongPress, onSongLong, gridMode, tileSize, favs, toggleFav, picking, pickIndex]
+      );
+    },
+    [currentId, onSongPress, onSongLong, gridMode, tileSize, favs, toggleFav, picking, pickIndex, yearCut, yearExtra, yearNoDate, dividerWidth, t]
   );
 
   const renderGroupSong = useCallback(
@@ -1703,7 +1751,7 @@ function MusicApp({ settings, updateSettings }) {
       <FlatList
         ref={listRef}
         key={'songs-' + tab + '-' + columns}
-        data={songList}
+        data={yearList.data}
         keyExtractor={(item) => item.id}
         renderItem={renderSong}
         extraData={listExtra}
