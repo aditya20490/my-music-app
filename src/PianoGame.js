@@ -235,6 +235,11 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, active, onToggl
     run(HOME_SKIN + ';window.__skin.song(' + JSON.stringify((song && song.title) || 'Song') + ')');
   }, [ready, song && song.title, run]);
 
+  // if the phone's bars could not be hidden, the first screen keeps clear of the bottom one
+  useEffect(() => {
+    if (ready) run('document.body.classList.toggle("sk-bars", ' + !!immFailed + ')');
+  }, [ready, immFailed, run]);
+
   // the song's main cover (a web page can not open the phone's files, so the picture is handed over as data)
   useEffect(() => {
     if (!ready || !song) return undefined;
