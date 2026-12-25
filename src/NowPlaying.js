@@ -21,6 +21,8 @@ import {
   Animated,
   Easing,
   useWindowDimensions,
+  AppState,
+  findNodeHandle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -31,7 +33,7 @@ import { CoverShow, CoverSheet, useCovers, usePin } from './CoverShow';
 import { fetchLyrics, fetchDetails } from './library';
 import { formatTime, parseLyrics, lyricIndexAt } from './utils';
 import * as Engine from './audioEngine';
-import PianoGame from './PianoGame';
+import PianoGame, { setImmersive } from './PianoGame';
 import { MiniGamesArea, TicTacToe, Snake } from './MiniGames';
 import { tr } from './i18n';
 import { GlowBackground, GLOW_DEFAULT, GLOW_STYLES, GLOW_COLORS, loadGlow, saveGlow } from './PlayerGlow';
@@ -215,6 +217,7 @@ export default function NowPlaying({
   versions,
   onPickVersion,
   miniGames,
+  fullScreen,
 }) {
   const { t, s } = useTheme();
   const insets = useSafeAreaInsets();
@@ -246,6 +249,60 @@ export default function NowPlaying({
   const [vpH, setVpH] = useState(0); // height of the visible part of the player: the player is exactly this tall, the games start below it
   const [heavy, setHeavy] = useState(false); // true once the opening animation is done: now the heavy parts may load
   const glowRef = useRef(GLOW_DEFAULT);
+
+  // A full screen game hides the phone's bars, which makes the player taller for a while and pushes the scroll out of
+  // place. After the game closes, the scroll is held on the Mini games while the bars come back.
+  const vpHRef = useRef(0);
+
+  // Full screen player (Settings > Player): the phone's bars stay hidden while the player is open
+  const rootRef = useRef(null);
+  const [barsFailed, setBarsFailed] = useState(false);
+  useEffect(() => {
+    if (!visible || !fullScreen) return undefined;
+    let tag = null;
+    let stopped = false;
+    const apply = () => {
+      if (stopped || !rootRef.current) return;
+      tag = findNodeHandle(rootRef.current);
+      setImmersive(tag, true).then((ok) => {
+        if (!stopped) setBarsFailed(!ok);
+      });
+    };
+    // asked a few times: some phones ignore it while the player window is still opening
+    const timers = [30, 350, 900].map((ms) => setTimeout(apply, ms));
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') timers.push(setTimeout(apply, 250));
+    });
+    return () => {
+      stopped = true;
+      timers.forEach(clearTimeout);
+      sub.remove();
+      setImmersive(tag, false);
+    };
+  }, [visible, fullScreen]);
+  const hadGame = useRef(false);
+  const holdUntil = useRef(0);
+  const holdGames = () => {
+    if (Date.now() < holdUntil.current && vpHRef.current > 0 && bodyScroll.current) {
+      bodyScroll.current.scrollTo({ y: vpHRef.current, animated: false });
+    }
+  };
+  useEffect(() => {
+    if (!visible) {
+      hadGame.current = false;
+      holdUntil.current = 0;
+      return undefined;
+    }
+    if (game) {
+      hadGame.current = true;
+      return undefined;
+    }
+    if (!hadGame.current) return undefined;
+    hadGame.current = false;
+    holdUntil.current = Date.now() + 1200;
+    const timers = [0, 80, 200, 400, 700, 1100].map((ms) => setTimeout(holdGames, ms));
+    return () => timers.forEach(clearTimeout);
+  }, [game, visible]);
 
   useEffect(() => {
     let alive = true;
@@ -686,11 +743,11 @@ export default function NowPlaying({
       statusBarTranslucent
       navigationBarTranslucent
     >
-      <View style={{ flex: 1 }}>
+      <View ref={rootRef} collapsable={false} style={{ flex: 1 }}>
       <Animated.View style={{ flex: 1, opacity: bgOp, backgroundColor: '#FFFFFF' }} renderToHardwareTextureAndroid={page === 'player' && !coverReady}>
       <LinearGradient
         colors={[t.bgTop, t.bg, t.bg]}
-        style={[s.full, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}
+        style={[s.full, fullScreen && !barsFailed ? { paddingTop: insets.top + 4, paddingBottom: 12 } : { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}
       >
         {/* The glowing background: behind everything, never blocks touches. It loads after the opening animation and fades in. */}
         {heavy ? (
@@ -775,7 +832,16 @@ export default function NowPlaying({
           }}
           onLayout={(e) => {
             const h = Math.round(e.nativeEvent.layout.height);
-            if (h > 0 && h !== vpH) setVpH(h);
+            // while a game is open the height is left alone, so nothing behind the game moves
+            if (h > 0 && !game) {
+              vpHRef.current = h;
+              if (h !== vpH) setVpH(h);
+              requestAnimationFrame(holdGames);
+            }
+          }}
+          onContentSizeChange={() => requestAnimationFrame(holdGames)}
+          onScrollBeginDrag={() => {
+            holdUntil.current = 0; // your own finger always wins
           }}
         >
         <View style={{ height: vpH || Math.max(320, height - insets.top - insets.bottom - 150) }}>
@@ -1376,6 +1442,7 @@ export default function NowPlaying({
           song={song}
           playing={playing}
           active={game === 'tiles'}
+          keepFull={fullScreen}
           onTogglePlay={onTogglePlay}
           onClose={() => setGame(null)}
         />
