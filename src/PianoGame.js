@@ -37,7 +37,7 @@ const BASE_URL = 'https://pianotiles.musicplus.local/';
 
 // Hides / shows the phone's status bar and navigation bar for the window this view lives in (the player is a pop-up window,
 // so the normal StatusBar component can not reach it). Resolves true when it worked, false when it could not.
-function setImmersive(tag, on) {
+export function setImmersive(tag, on) {
   try {
     const mod = NativeModules && NativeModules.ImmersiveMode;
     if (!tag || !mod || typeof mod.setImmersive !== 'function') return Promise.resolve(false);
@@ -56,7 +56,9 @@ function extOf(uri) {
   return m ? m[1].toLowerCase() : 'mp3';
 }
 
-const PianoGame = forwardRef(function PianoGame({ song, playing, active, onTogglePlay, onClose }, ref) {
+const PianoGame = forwardRef(function PianoGame({ song, playing, active, onTogglePlay, onClose, keepFull }, ref) {
+  const keepFullRef = useRef(keepFull);
+  keepFullRef.current = keepFull;
   const insets = useSafeAreaInsets();
   const { t } = useTheme();
   const web = useRef(null);
@@ -126,7 +128,7 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, active, onToggl
       stopped = true;
       clearTimeout(timer);
       if (sub && sub.remove) sub.remove();
-      setImmersive(tag, false);
+      if (!keepFullRef.current) setImmersive(tag, false); // a full screen player keeps the bars hidden
     };
   }, [active]);
 
