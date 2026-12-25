@@ -10,6 +10,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from './theme';
 import PIANO_HTML from './pianoGameHtml';
+import HOME_SKIN from './pianoHomeSkin';
+import { loadArt } from './library';
 
 let WebView = null;
 try {
@@ -226,6 +228,35 @@ const PianoGame = forwardRef(function PianoGame({ song, playing, active, onToggl
     const colors = { bg: t.bg, card: t.card, text: t.text, muted: t.muted, accent: t.accent, onAccent: t.onAccent, track: t.track };
     run('window.__mtHost.theme(' + JSON.stringify(colors) + ')');
   }, [ready, t, run]);
+
+  // the new look of the first screen, with this song's name
+  useEffect(() => {
+    if (!ready) return;
+    run(HOME_SKIN + ';window.__skin.song(' + JSON.stringify((song && song.title) || 'Song') + ')');
+  }, [ready, song && song.title, run]);
+
+  // the song's main cover (a web page can not open the phone's files, so the picture is handed over as data)
+  useEffect(() => {
+    if (!ready || !song) return undefined;
+    let alive = true;
+    const cancel = loadArt(song, async (uri) => {
+      if (!uri || !alive) return;
+      try {
+        let src = uri;
+        if (!/^(data|https?):/.test(uri)) {
+          if (!FS) return;
+          src = 'data:image/jpeg;base64,' + (await FS.readAsStringAsync(uri, { encoding: 'base64' }));
+        }
+        if (alive) run('window.__skin && window.__skin.cover(' + JSON.stringify(src) + ')');
+      } catch (e) {
+        // no picture: the record drawing stays
+      }
+    });
+    return () => {
+      alive = false;
+      cancel();
+    };
+  }, [ready, song && song.id, song && song.coverKey, run]);
 
   // The phone's back button: the game decides (pause, back to its home, or close).
   useImperativeHandle(
