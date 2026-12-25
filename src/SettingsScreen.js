@@ -712,6 +712,19 @@ export default function SettingsScreen({ onClose, settings, sortMode, onChange, 
                 </View>
               </Section>
 
+              <Section title="Player" footer="Full screen hides the status bar and the navigation buttons while the player is open. Swipe from the edge to see them for a moment.">
+                <Row
+                  icon="expand"
+                  tint="#FF9500"
+                  title={tr('Full screen player')}
+                  subtitle={settings.fullPlayer ? tr('On') : tr('Off')}
+                  right={<Toggle value={!!settings.fullPlayer} />}
+                  kind="tap"
+                  onPress={() => onChange({ fullPlayer: !settings.fullPlayer })}
+                  last
+                />
+              </Section>
+
               <Section title="Dynamic Island" footer="The mini player that sits at the top of the screen while a song plays.">
                 <Row
                   icon="radio-button-on"
