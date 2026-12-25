@@ -2103,6 +2103,7 @@ function MusicApp({ settings, updateSettings }) {
         volume={volumeRef.current}
         onVolume={setVolume}
         miniGames={settings.miniGames !== false}
+        fullScreen={!!settings.fullPlayer}
       />
 
       <EditSong
